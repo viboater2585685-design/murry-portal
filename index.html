@@ -1,0 +1,102 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Murry</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:rgba(255,255,255,.04);--line:rgba(255,255,255,.08);--fg:#e8eef4;--mut:#8a9aab;--acc:#3b82c4;
+--hot:#ff6f61;--new:#4c9aff;--client:#3ecf8e;--follow:#f5b942;--alert:#9aa5b1}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(1200px 600px at 20% -10%,#17305a 0,transparent 60%),var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+.gate{min-height:100vh;display:grid;place-items:center}.card{width:min(360px,90vw);text-align:center}
+h1{font-weight:600;letter-spacing:.02em;margin:0 0 .25rem}h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.12em;color:var(--mut);margin:0 0 .75rem}
+p{color:var(--mut);margin:.25rem 0 1.25rem}
+button{padding:.75rem 1rem;border:0;border-radius:10px;background:var(--acc);color:#fff;font-size:.95rem;cursor:pointer}
+.card button{width:100%}button.sec{background:transparent;color:var(--mut);border:1px solid var(--line)}button.sm{padding:.3rem .6rem;font-size:.8rem;border-radius:7px}
+input{width:100%;padding:.7rem;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);margin-bottom:.75rem;font-size:1rem}
+#msg{min-height:1.5em;color:var(--hot);margin-top:1rem}
+header{display:flex;justify-content:space-between;align-items:center;padding:1rem 1.5rem;border-bottom:1px solid var(--line)}
+main{display:grid;gap:1rem;padding:1.5rem;grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:1rem 1.1rem;backdrop-filter:blur(8px)}
+.row{padding:.6rem 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
+.row strong{display:block}.row small{color:var(--mut)}.acts{display:flex;gap:.4rem;margin-top:.4rem;flex-wrap:wrap}
+.empty{color:var(--mut)}.tag{display:inline-block;font-size:.72rem;padding:.05rem .45rem;border-radius:99px;border:1px solid currentColor;margin-right:.3rem}
+.t-hot{color:var(--hot)}.t-new{color:var(--new)}.t-client{color:var(--client)}.t-follow{color:var(--follow)}.t-alert{color:var(--alert)}
+[hidden]{display:none!important}
+</style></head><body>
+
+<div class="gate" id="gate"><div class="card">
+  <h1>Murry</h1>
+  <div id="v-login"><p>Sign in with your passkey.</p><button id="go">Sign in</button>
+    <button class="sec" id="toSetup" style="margin-top:.75rem">Set up a passkey on this device</button></div>
+  <div id="v-setup" hidden><p>First time on this device: we email a one-time link to the owner address, then you create a passkey.</p>
+    <input id="email" type="email" placeholder="Your email" autocomplete="email"><button id="sendLink">Email me a link</button></div>
+  <div id="v-register" hidden><p>You're signed in. Create a passkey so next time it's one tap.</p><button id="reg">Create passkey</button></div>
+  <div id="msg"></div>
+</div></div>
+
+<div id="app" hidden>
+  <header><h1>Murry</h1><div><small id="who" style="color:var(--mut);margin-right:1rem"></small><button class="sec sm" id="out">Sign out</button></div></header>
+  <main>
+    <section><h2>Website inquiries</h2><div id="inq"></div></section>
+    <section><h2>Open items</h2><div id="items"></div></section>
+    <section><h2>Contacts to review</h2><div id="review"></div></section>
+    <section><h2>Recent feed</h2><div id="feed"></div></section>
+  </main>
+</div>
+
+<script type="module">
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.105.0';
+const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
+  { auth: { experimental: { passkey: true }, detectSessionInUrl: true, persistSession: true } });
+const $ = id => document.getElementById(id);
+const msg = t => $('msg').textContent = t || '';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const when = t => t ? new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+const TIER = { 'hot':'t-hot', 'new lead':'t-new', 'client':'t-client', 'follow-up':'t-follow', 'owner':'t-client' };
+const show = v => ['v-login','v-setup','v-register'].forEach(x => $(x).hidden = x !== v);
+
+$('toSetup').onclick = () => show('v-setup');
+$('go').onclick = async () => { msg(); const { error } = await sb.auth.signInWithPasskey(); if (error) msg(error.message || 'Sign-in failed.'); else boot(); };
+$('sendLink').onclick = async () => { msg();
+  const { error } = await sb.auth.signInWithOtp({ email: $('email').value.trim(),
+    options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname + '#setup' } });
+  msg(error ? 'That address is not allowed here.' : 'Check your email for the link.'); };
+$('reg').onclick = async () => { msg(); const { error } = await sb.auth.registerPasskey();
+  if (error) msg(error.message || 'Could not create the passkey.'); else { history.replaceState(null, '', location.pathname); boot(); } };
+$('out').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+
+async function boot() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { $('gate').hidden = false; $('app').hidden = true; show('v-login'); return; }
+  const { data: owner } = await sb.rpc('is_owner');
+  if (owner !== true) { await sb.auth.signOut(); $('gate').hidden = false; show('v-login'); msg('This account is not allowed.'); return; }
+  const { data: keys } = await sb.auth.passkey.list();
+  if (!keys?.length || location.hash === '#setup') { $('gate').hidden = false; $('app').hidden = true; show('v-register'); return; }
+  $('gate').hidden = true; $('app').hidden = false; $('who').textContent = session.user.email;
+  load();
+}
+
+async function load() {
+  const [inq, items, review, feed] = await Promise.all([
+    sb.from('inquiries').select('*').eq('status', 'open').order('created_at', { ascending: false }).limit(50),
+    sb.from('items').select('*').eq('status', 'open').order('due_at', { ascending: true, nullsFirst: false }).limit(100),
+    sb.from('contacts').select('*').eq('review_status', 'pending').order('created_at', { ascending: false }).limit(100),
+    sb.from('feed_events').select('*').order('occurred_at', { ascending: false }).limit(50),
+  ]);
+  list('inq', inq.data, r => `<strong>${esc(r.name)}</strong><small>${when(r.created_at)} · ${esc([r.phone, r.email].filter(Boolean).join(' · '))}</small>
+    <div><em>${esc(r.boat || 'General inquiry')}</em></div><div>${esc(r.message)}</div>
+    <div class="acts"><button class="sm" data-t="inquiries" data-id="${r.id}" data-set='{"status":"handled","handled_at":"now"}'>Handled</button></div>`, 'No open website inquiries.');
+  list('items', items.data, r => `<strong>${esc(r.title)}</strong><small>${esc(r.kind)}${r.due_at ? ' · due ' + when(r.due_at) : ''}</small>
+    <div class="acts"><button class="sm" data-t="items" data-id="${r.id}" data-set='{"status":"done","completed_at":"now"}'>Done</button></div>`, 'Nothing open.');
+  list('review', review.data, r => `<strong>${esc(r.name)}</strong><small>${esc([r.phone, r.email].filter(Boolean).join(' · '))}</small>
+    <div>${r.suggested_tag ? `<span class="tag ${TIER[r.suggested_tag.toLowerCase()] || 't-alert'}">${esc(r.suggested_tag)}</span>` : ''}${esc(r.suggested_boat || '')}</div>
+    <div class="acts"><button class="sm" data-t="contacts" data-id="${r.id}" data-set='{"review_status":"approved","reviewed_at":"now"}'>Approve</button>
+    <button class="sm sec" data-t="contacts" data-id="${r.id}" data-set='{"review_status":"excluded","reviewed_at":"now"}'>Exclude</button></div>`, 'No contacts waiting.');
+  list('feed', feed.data, r => `<strong>${esc(r.title)}</strong><small>${esc(r.kind)} · ${when(r.occurred_at)}</small><div>${esc((r.body || '').slice(0, 280))}</div>`, 'Feed sync from the phone is not connected yet.');
+}
+function list(id, rows, tpl, empty) { $(id).innerHTML = rows?.length ? rows.map(r => `<div class="row">${tpl(r)}</div>`).join('') : `<p class="empty">${empty}</p>`; }
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button[data-t]'); if (!b) return;
+  const set = JSON.parse(b.dataset.set); for (const k in set) if (set[k] === 'now') set[k] = new Date().toISOString();
+  b.disabled = true; const { error } = await sb.from(b.dataset.t).update(set).eq('id', b.dataset.id);
+  if (error) { b.disabled = false; alert(error.message); } else load();
+});
+boot();
+</script></body></html>
