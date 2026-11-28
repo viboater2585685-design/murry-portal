@@ -19,6 +19,10 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:14px;
 .empty{color:var(--mut)}.tag{display:inline-block;font-size:.72rem;padding:.05rem .45rem;border-radius:99px;border:1px solid currentColor;margin-right:.3rem}
 .t-hot{color:var(--hot)}.t-new{color:var(--new)}.t-client{color:var(--client)}.t-follow{color:var(--follow)}.t-alert{color:var(--alert)}
 [hidden]{display:none!important}
+details summary{cursor:pointer;list-style:none}details summary::-webkit-details-marker{display:none}
+.due{color:var(--follow);font-weight:600}.over{color:var(--hot);font-weight:600}
+#fuForm{display:grid;gap:.4rem;margin-bottom:.6rem}#fuForm input,#fuForm textarea{margin:0;font-size:.9rem;padding:.5rem;width:100%;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);font-family:inherit}
+#fuForm .two{display:grid;grid-template-columns:1fr 1fr;gap:.4rem}
 </style></head><body>
 
 <div class="gate" id="gate"><div class="card">
@@ -36,6 +40,11 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:14px;
   <header><h1>Murry</h1><div><small id="who" style="color:var(--mut);margin-right:1rem"></small><button class="sec sm" id="out">Sign out</button></div></header>
   <main>
     <section><h2>Website inquiries</h2><div id="inq"></div></section>
+    <section><h2>Follow-ups</h2>
+      <form id="fuForm"><input id="fuTitle" placeholder="New follow-up: what" required>
+        <div class="two"><input id="fuWho" placeholder="Who"><input id="fuDue" type="date"></div>
+        <textarea id="fuNotes" rows="2" placeholder="Notes"></textarea><button class="sm" type="submit">Add follow-up</button></form>
+      <div id="fu"></div></section>
     <section><h2>Open items</h2><div id="items"></div></section>
     <section><h2>Contacts to review</h2><div id="review"></div></section>
     <section><h2>Recent feed</h2><div id="feed"></div></section>
@@ -91,12 +100,27 @@ async function boot() {
 }
 
 async function load() {
-  const [inq, items, review, feed] = await Promise.all([
+  const [inq, items, review, feed, fu] = await Promise.all([
     sb.from('inquiries').select('*').eq('status', 'open').order('created_at', { ascending: false }).limit(50),
     sb.from('items').select('*').eq('status', 'open').order('due_at', { ascending: true, nullsFirst: false }).limit(100),
     sb.from('contacts').select('*').eq('review_status', 'pending').order('created_at', { ascending: false }).limit(100),
     sb.from('feed_events').select('*').order('occurred_at', { ascending: false }).limit(50),
+    sb.from('follow_ups').select('*').eq('status', 'open').order('due_at', { ascending: true, nullsFirst: false }).limit(200),
   ]);
+  const now = new Date().toISOString();
+  list('fu', fu.data, r => `<details><summary><strong>${esc(r.title)}</strong><small>${esc(r.contact_name || 'No contact')}`
+    + `${r.due_text ? ` · <span class="${r.due_at && r.due_at < now ? 'over' : 'due'}">${r.due_at && r.due_at < now ? 'Overdue, ' : 'Due '}${esc(r.due_text)}</span>` : ''}`
+    + ` · ${r.source === 'call' ? 'from call ' : 'added '}${when(r.created_at)}</small></summary>`
+    + `${r.notes ? `<div>${esc(r.notes)}</div>` : ''}<div id="call-${r.id}" data-call="${esc(r.call_key || '')}"></div></details>`
+    + `<div class="acts"><button class="sm" data-t="follow_ups" data-id="${r.id}" data-set='{"status":"done","done_at":"now","updated_at":"now"}'>Done</button>`
+    + `<button class="sm sec" data-t="follow_ups" data-id="${r.id}" data-set='{"status":"deleted","updated_at":"now"}'>Delete</button></div>`, 'No open follow-ups.');
+  // Show the call summary and transcript under follow-ups that came from a call.
+  const keys = [...new Set((fu.data || []).map(r => r.call_key).filter(Boolean))];
+  if (keys.length) { const { data: calls } = await sb.from('calls').select('external_key,summary,transcript,started_at').in('external_key', keys);
+    const byKey = Object.fromEntries((calls || []).map(c => [c.external_key, c]));
+    document.querySelectorAll('[data-call]').forEach(el => { const c = byKey[el.dataset.call]; if (!c) return;
+      el.innerHTML = `<p style="margin:.4rem 0"><strong>Call ${when(c.started_at)}</strong>${esc(c.summary)}</p>`
+        + (c.transcript ? `<details><summary><small>Read full transcript</small></summary><div style="white-space:pre-wrap;color:var(--mut)">${esc(c.transcript)}</div></details>` : ''); }); }
   list('inq', inq.data, r => `<strong>${esc(r.name)}</strong><small>${when(r.created_at)} · ${esc([r.phone, r.email].filter(Boolean).join(' · '))}</small>
     <div><em>${esc(r.boat || 'General inquiry')}</em></div><div>${esc(r.message)}</div>
     <div class="acts"><button class="sm" data-t="inquiries" data-id="${r.id}" data-set='{"status":"handled","handled_at":"now"}'>Handled</button></div>`, 'No open website inquiries.');
@@ -109,6 +133,14 @@ async function load() {
   list('feed', feed.data, r => `<strong>${esc(r.title)}</strong><small>${esc(r.kind)} · ${when(r.occurred_at)}</small><div>${esc((r.body || '').slice(0, 280))}</div>`, 'Feed sync from the phone is not connected yet.');
 }
 function list(id, rows, tpl, empty) { $(id).innerHTML = rows?.length ? rows.map(r => `<div class="row">${tpl(r)}</div>`).join('') : `<p class="empty">${empty}</p>`; }
+$('fuForm').onsubmit = async e => { e.preventDefault();
+  const d = $('fuDue').value, title = $('fuTitle').value.trim(); if (!title) return;
+  const due = d ? new Date(d + 'T08:00') : null;
+  const { error } = await sb.from('follow_ups').insert({ external_key: 'portal:' + Date.now(), title, contact_name: $('fuWho').value.trim(),
+    notes: $('fuNotes').value.trim(), source: 'portal', due_at: due ? due.toISOString() : null,
+    due_text: due ? due.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '') : '' });
+  if (error) { alert(error.message); return; }
+  e.target.reset(); load(); };
 document.addEventListener('click', async e => {
   const b = e.target.closest('button[data-t]'); if (!b) return;
   const set = JSON.parse(b.dataset.set); for (const k in set) if (set[k] === 'now') set[k] = new Date().toISOString();
