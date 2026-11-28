@@ -27,6 +27,7 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:14px;
     <button class="sec" id="toSetup" style="margin-top:.75rem">Set up a passkey on this device</button></div>
   <div id="v-setup" hidden><p>First time on this device: we email a one-time link to the owner address, then you create a passkey.</p>
     <input id="email" type="email" placeholder="Your email" autocomplete="email"><button id="sendLink">Email me a link</button></div>
+  <div id="v-phone" hidden><p>Signed in. Tap below to hand this sign-in to the Murry app on this phone.</p><button id="toPhone">Open Murry</button></div>
   <div id="v-register" hidden><p>You're signed in. Create a passkey so next time it's one tap.</p><button id="reg">Create passkey</button></div>
   <div id="msg"></div>
 </div></div>
@@ -50,13 +51,28 @@ const msg = t => $('msg').textContent = t || '';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const when = t => t ? new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 const TIER = { 'hot':'t-hot', 'new lead':'t-new', 'client':'t-client', 'follow-up':'t-follow', 'owner':'t-client' };
-const show = v => ['v-login','v-setup','v-register'].forEach(x => $(x).hidden = x !== v);
+const show = v => ['v-login','v-setup','v-register','v-phone'].forEach(x => $(x).hidden = x !== v);
+const store = { get: k => { try { return localStorage.getItem(k) } catch (e) { return null } },
+  set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch (e) {} } };
+if (new URLSearchParams(location.search).has('phone')) store.set('murry_connect_phone', String(Date.now()));
+if (location.hash === '#connect-phone') { store.set('murry_connect_phone', String(Date.now())); history.replaceState(null, '', location.pathname); }
+const wantsPhone = () => { const t = Number(store.get('murry_connect_phone') || 0); return t && Date.now() - t < 30 * 60 * 1000; };
+$('toPhone').onclick = async () => { msg();
+  // Fresh session for the phone, then forget it here so the two never share a refresh token.
+  const { data, error } = await sb.auth.refreshSession();
+  if (error || !data.session) { msg('Could not get a session. Sign in again.'); return; }
+  const rt = data.session.refresh_token;
+  store.set('murry_connect_phone', null);
+  await sb.auth.signOut({ scope: 'local' });
+  location.href = 'murry://auth?rt=' + encodeURIComponent(rt);
+  setTimeout(() => { show('v-login'); msg('If Murry did not open, make sure the latest Murry is installed, then try Connect again.'); }, 2500);
+};
 
 $('toSetup').onclick = () => show('v-setup');
 $('go').onclick = async () => { msg(); const { error } = await sb.auth.signInWithPasskey(); if (error) msg(error.message || 'Sign-in failed.'); else boot(); };
 $('sendLink').onclick = async () => { msg();
   const { error } = await sb.auth.signInWithOtp({ email: $('email').value.trim(),
-    options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname + '#setup' } });
+    options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname + '?setup=1' + (wantsPhone() ? '&phone=1' : '') } });
   msg(error ? 'That address is not allowed here.' : 'Check your email for the link.'); };
 $('reg').onclick = async () => { msg(); const { error } = await sb.auth.registerPasskey();
   if (error) msg(error.message || 'Could not create the passkey.'); else { history.replaceState(null, '', location.pathname); boot(); } };
@@ -67,8 +83,9 @@ async function boot() {
   if (!session) { $('gate').hidden = false; $('app').hidden = true; show('v-login'); return; }
   const { data: owner } = await sb.rpc('is_owner');
   if (owner !== true) { await sb.auth.signOut(); $('gate').hidden = false; show('v-login'); msg('This account is not allowed.'); return; }
+  if (wantsPhone()) { $('gate').hidden = false; $('app').hidden = true; show('v-phone'); return; }
   const { data: keys } = await sb.auth.passkey.list();
-  if (!keys?.length || location.hash === '#setup') { $('gate').hidden = false; $('app').hidden = true; show('v-register'); return; }
+  if (!keys?.length || new URLSearchParams(location.search).has('setup')) { $('gate').hidden = false; $('app').hidden = true; show('v-register'); return; }
   $('gate').hidden = true; $('app').hidden = false; $('who').textContent = session.user.email;
   load();
 }
