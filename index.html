@@ -30,7 +30,7 @@ details summary{cursor:pointer;list-style:none}details summary::-webkit-details-
   <div id="v-login"><p>Sign in with your passkey.</p><button id="go">Sign in</button>
     <button class="sec" id="toSetup" style="margin-top:.75rem">Set up a passkey on this device</button></div>
   <div id="v-setup" hidden><p>First time on this device: we email a one-time link to the owner address, then you create a passkey.</p>
-    <input id="email" type="email" placeholder="Your email" autocomplete="email"><button id="sendLink">Email me a link</button></div>
+    <input id="email" type="email" placeholder="Your email" autocomplete="email" value="jason@bellinghamyachts.com"><button id="sendLink">Email me a link</button></div>
   <div id="v-phone" hidden><p>Signed in. Tap below to hand this sign-in to the Murry app on this phone.</p><button id="toPhone">Open Murry</button></div>
   <div id="v-register" hidden><p>You're signed in. Create a passkey so next time it's one tap.</p><button id="reg">Create passkey</button></div>
   <div id="msg"></div>
@@ -78,11 +78,15 @@ $('toPhone').onclick = async () => { msg();
 };
 
 $('toSetup').onclick = () => show('v-setup');
-$('go').onclick = async () => { msg(); const { error } = await sb.auth.signInWithPasskey(); if (error) msg(error.message || 'Sign-in failed.'); else boot(); };
+$('go').onclick = async () => { msg(); const { error } = await sb.auth.signInWithPasskey();
+  if (!error) return boot();
+  // Old passkeys from the previous Murry portal (user "murry-jason") can't sign in here.
+  show('v-setup');
+  msg('That passkey is from the old Murry portal and no longer works. Tap "Email me a link" to sign in, then create a new passkey. You can delete the old murry.jasonfrankle.com passkey in Google Password Manager.'); };
 $('sendLink').onclick = async () => { msg();
   const { error } = await sb.auth.signInWithOtp({ email: $('email').value.trim(),
     options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname + '?setup=1' + (wantsPhone() ? '&phone=1' : '') } });
-  msg(error ? 'That address is not allowed here.' : 'Check your email for the link.'); };
+  msg(error ? ('Could not send the link: ' + (error.message || 'not allowed')) : 'Check your email on this device and tap the link.'); };
 $('reg').onclick = async () => { msg(); const { error } = await sb.auth.registerPasskey();
   if (error) msg(error.message || 'Could not create the passkey.'); else { history.replaceState(null, '', location.pathname); boot(); } };
 $('out').onclick = async () => { await sb.auth.signOut(); location.reload(); };
