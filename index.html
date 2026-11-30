@@ -72,7 +72,7 @@ $('toPhone').onclick = async () => { msg();
   if (error || !data.session) { msg('Could not get a session. Sign in again.'); return; }
   const rt = data.session.refresh_token;
   store.set('murry_connect_phone', null);
-  await sb.auth.signOut({ scope: 'local' });
+  sb.auth.stopAutoRefresh(); localStorage.removeItem('sb-uaqkbkzxefmiqxolkhwn-auth-token'); // forget it here WITHOUT revoking it: signOut revokes the token the phone needs
   location.href = 'murry://auth?rt=' + encodeURIComponent(rt);
   setTimeout(() => { show('v-login'); msg('If Murry did not open, make sure the latest Murry is installed, then try Connect again.'); }, 2500);
 };
