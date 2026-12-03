@@ -45,6 +45,11 @@ details summary{cursor:pointer;list-style:none}details summary::-webkit-details-
         <div class="two"><input id="fuWho" placeholder="Who"><input id="fuDue" type="date"></div>
         <textarea id="fuNotes" rows="2" placeholder="Notes"></textarea><button class="sm" type="submit">Add follow-up</button></form>
       <div id="fu"></div></section>
+    <section><h2>Tasks</h2>
+      <form id="tkForm"><input id="tkTitle" placeholder="New task" required>
+        <div class="two"><input id="tkWho" placeholder="Related person (optional)"><input id="tkDue" type="date"></div>
+        <textarea id="tkNotes" rows="2" placeholder="Notes"></textarea><button class="sm" type="submit">Add task</button></form>
+      <div id="tk"></div></section>
     <section><h2>Open items</h2><div id="items"></div></section>
     <section><h2>Contacts to review</h2><div id="review"></div></section>
     <section><h2>Recent feed</h2><div id="feed"></div></section>
@@ -107,12 +112,13 @@ async function boot() {
 }
 
 async function load() {
-  const [inq, items, review, feed, fu] = await Promise.all([
+  const [inq, items, review, feed, fu, tk] = await Promise.all([
     sb.from('inquiries').select('*').eq('status', 'open').order('created_at', { ascending: false }).limit(50),
     sb.from('items').select('*').eq('status', 'open').order('due_at', { ascending: true, nullsFirst: false }).limit(100),
     sb.from('contacts').select('*').eq('review_status', 'pending').order('created_at', { ascending: false }).limit(100),
     sb.from('feed_events').select('*').order('occurred_at', { ascending: false }).limit(50),
     sb.from('follow_ups').select('*').eq('status', 'open').order('due_at', { ascending: true, nullsFirst: false }).limit(200),
+    sb.from('tasks').select('*').eq('status', 'open').order('due_at', { ascending: true, nullsFirst: false }).limit(300),
   ]);
   const now = new Date().toISOString();
   list('fu', fu.data, r => `<details><summary><strong>${esc(r.title)}</strong><small>${esc(r.contact_name || 'No contact')}`
@@ -121,6 +127,11 @@ async function load() {
     + `${r.notes ? `<div>${esc(r.notes)}</div>` : ''}<div id="call-${r.id}" data-call="${esc(r.call_key || '')}"></div></details>`
     + `<div class="acts"><button class="sm" data-t="follow_ups" data-id="${r.id}" data-set='{"status":"done","done_at":"now","updated_at":"now"}'>Done</button>`
     + `<button class="sm sec" data-t="follow_ups" data-id="${r.id}" data-set='{"status":"deleted","updated_at":"now"}'>Delete</button></div>`, 'No open follow-ups.');
+  list('tk', tk.data, r => `<details><summary><strong>${esc(r.title)}</strong><small>${r.contact_name ? esc(r.contact_name) + ' · ' : ''}`
+    + `${r.due_text ? `<span class="${r.due_at && r.due_at < now ? 'over' : 'due'}">${r.due_at && r.due_at < now ? 'Overdue, ' : 'Due '}${esc(r.due_text)}</span> · ` : ''}`
+    + `added ${when(r.created_at)}</small></summary>${r.notes ? `<div style="white-space:pre-wrap">${esc(r.notes)}</div>` : ''}</details>`
+    + `<div class="acts"><button class="sm" data-t="tasks" data-id="${r.id}" data-set='{"status":"done","done_at":"now","updated_at":"now"}'>Done</button>`
+    + `<button class="sm sec" data-t="tasks" data-id="${r.id}" data-set='{"status":"deleted","updated_at":"now"}'>Delete</button></div>`, 'No open tasks.');
   // Show the call summary and transcript under follow-ups that came from a call.
   const keys = [...new Set((fu.data || []).map(r => r.call_key).filter(Boolean))];
   if (keys.length) { const { data: calls } = await sb.from('calls').select('external_key,summary,transcript,started_at').in('external_key', keys);
@@ -145,6 +156,14 @@ $('fuForm').onsubmit = async e => { e.preventDefault();
   const due = d ? new Date(d + 'T08:00') : null;
   const { error } = await sb.from('follow_ups').insert({ external_key: 'portal:' + Date.now(), title, contact_name: $('fuWho').value.trim(),
     notes: $('fuNotes').value.trim(), source: 'portal', due_at: due ? due.toISOString() : null,
+    due_text: due ? due.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '') : '' });
+  if (error) { alert(error.message); return; }
+  e.target.reset(); load(); };
+$('tkForm').onsubmit = async e => { e.preventDefault();
+  const d = $('tkDue').value, title = $('tkTitle').value.trim(); if (!title) return;
+  const due = d ? new Date(d + 'T08:00') : null;
+  const { error } = await sb.from('tasks').insert({ external_key: 'portal:' + Date.now(), title, contact_name: $('tkWho').value.trim(),
+    notes: $('tkNotes').value.trim(), source: 'portal', due_at: due ? due.toISOString() : null,
     due_text: due ? due.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '') : '' });
   if (error) { alert(error.message); return; }
   e.target.reset(); load(); };
