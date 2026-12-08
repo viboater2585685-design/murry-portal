@@ -3,6 +3,9 @@
 <style>
 :root{color-scheme:dark;--bg:#0b1220;--panel:rgba(255,255,255,.04);--line:rgba(255,255,255,.08);--fg:#e8eef4;--mut:#8a9aab;--acc:#3b82c4;
 --hot:#ff6f61;--new:#4c9aff;--client:#3ecf8e;--follow:#f5b942;--alert:#9aa5b1}
+.thread{display:flex;flex-direction:column;gap:.45rem;margin:.5rem 0}.bub{max-width:78%;padding:.45rem .75rem;border-radius:14px;white-space:pre-wrap}
+.bub small{display:block;font-size:.7rem;opacity:.7;margin-top:.15rem}.me{align-self:flex-end;background:#2f6fed;color:#fff;border-bottom-right-radius:4px}
+.them{align-self:flex-start;background:rgba(255,255,255,.08);border-bottom-left-radius:4px}.them b{display:block;font-size:.72rem;color:var(--acc)}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(1200px 600px at 20% -10%,#17305a 0,transparent 60%),var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
 .gate{min-height:100vh;display:grid;place-items:center}.card{width:min(360px,90vw);text-align:center}
 h1{font-weight:600;letter-spacing:.02em;margin:0 0 .25rem}h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.12em;color:var(--mut);margin:0 0 .75rem}
@@ -132,13 +135,19 @@ async function load() {
     + `added ${when(r.created_at)}</small></summary>${r.notes ? `<div style="white-space:pre-wrap">${esc(r.notes)}</div>` : ''}</details>`
     + `<div class="acts"><button class="sm" data-t="tasks" data-id="${r.id}" data-set='{"status":"done","done_at":"now","updated_at":"now"}'>Done</button>`
     + `<button class="sm sec" data-t="tasks" data-id="${r.id}" data-set='{"status":"deleted","updated_at":"now"}'>Delete</button></div>`, 'No open tasks.');
+  // A call as a chat thread: Jason on the right, the other person on the left.
+  const mmss = ms => { const t = Math.floor((ms || 0) / 1000); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+  const thread = turns => '<div class="thread">' + turns.map(t => t.me
+    ? `<div class="bub me">${esc(t.text)}<small>${mmss(t.start_ms)}</small></div>`
+    : `<div class="bub them"><b>${esc(t.name)}</b>${esc(t.text)}<small>${mmss(t.start_ms)}</small></div>`).join('') + '</div>';
   // Show the call summary and transcript under follow-ups that came from a call.
   const keys = [...new Set((fu.data || []).map(r => r.call_key).filter(Boolean))];
-  if (keys.length) { const { data: calls } = await sb.from('calls').select('external_key,summary,transcript,started_at').in('external_key', keys);
+  if (keys.length) { const { data: calls } = await sb.from('calls').select('external_key,summary,transcript,turns,started_at').in('external_key', keys);
     const byKey = Object.fromEntries((calls || []).map(c => [c.external_key, c]));
     document.querySelectorAll('[data-call]').forEach(el => { const c = byKey[el.dataset.call]; if (!c) return;
       el.innerHTML = `<p style="margin:.4rem 0"><strong>Call ${when(c.started_at)}</strong>${esc(c.summary)}</p>`
-        + (c.transcript ? `<details><summary><small>Read full transcript</small></summary><div style="white-space:pre-wrap;color:var(--mut)">${esc(c.transcript)}</div></details>` : ''); }); }
+        + (Array.isArray(c.turns) && c.turns.length ? `<details><summary><small>Read full conversation</small></summary>${thread(c.turns)}</details>`
+        : c.transcript ? `<details><summary><small>Read full transcript</small></summary><div style="white-space:pre-wrap;color:var(--mut)">${esc(c.transcript)}</div></details>` : ''); }); }
   list('inq', inq.data, r => `<strong>${esc(r.name)}</strong><small>${when(r.created_at)} · ${esc([r.phone, r.email].filter(Boolean).join(' · '))}</small>
     <div><em>${esc(r.boat || 'General inquiry')}</em></div><div>${esc(r.message)}</div>
     <div class="acts"><button class="sm" data-t="inquiries" data-id="${r.id}" data-set='{"status":"handled","handled_at":"now"}'>Handled</button></div>`, 'No open website inquiries.');
