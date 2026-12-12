@@ -22,6 +22,8 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:14px;
 .empty{color:var(--mut)}.tag{display:inline-block;font-size:.72rem;padding:.05rem .45rem;border-radius:99px;border:1px solid currentColor;margin-right:.3rem}
 .t-hot{color:var(--hot)}.t-new{color:var(--new)}.t-client{color:var(--client)}.t-follow{color:var(--follow)}.t-alert{color:var(--alert)}
 [hidden]{display:none!important}
+.pill{display:inline-block;padding:.15rem .6rem;border-radius:99px;font-size:.8rem;font-weight:600}.ok{background:rgba(62,207,142,.15);color:var(--client)}
+.bad{background:rgba(255,111,97,.15);color:var(--hot)}.warn{background:rgba(245,185,66,.15);color:var(--follow)}.chk{color:var(--mut);font-size:.82rem}
 details summary{cursor:pointer;list-style:none}details summary::-webkit-details-marker{display:none}
 .due{color:var(--follow);font-weight:600}.over{color:var(--hot);font-weight:600}
 #fuForm{display:grid;gap:.4rem;margin-bottom:.6rem}#fuForm input,#fuForm textarea{margin:0;font-size:.9rem;padding:.5rem;width:100%;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);font-family:inherit}
@@ -42,6 +44,7 @@ details summary{cursor:pointer;list-style:none}details summary::-webkit-details-
 <div id="app" hidden>
   <header><h1>Murry</h1><div><small id="who" style="color:var(--mut);margin-right:1rem"></small><button class="sec sm" id="out">Sign out</button></div></header>
   <main>
+    <section><h2>Murry health</h2><div id="health"></div><div id="errs"></div></section>
     <section><h2>Website inquiries</h2><div id="inq"></div></section>
     <section><h2>Follow-ups</h2>
       <form id="fuForm"><input id="fuTitle" placeholder="New follow-up: what" required>
@@ -115,6 +118,7 @@ async function boot() {
 }
 
 async function load() {
+  loadHealth();
   const [inq, items, review, feed, fu, tk] = await Promise.all([
     sb.from('inquiries').select('*').eq('status', 'open').order('created_at', { ascending: false }).limit(50),
     sb.from('items').select('*').eq('status', 'open').order('due_at', { ascending: true, nullsFirst: false }).limit(100),
@@ -158,6 +162,36 @@ async function load() {
     <div class="acts"><button class="sm" data-t="contacts" data-id="${r.id}" data-set='{"review_status":"approved","reviewed_at":"now"}'>Approve</button>
     <button class="sm sec" data-t="contacts" data-id="${r.id}" data-set='{"review_status":"excluded","reviewed_at":"now"}'>Exclude</button></div>`, 'No contacts waiting.');
   list('feed', feed.data, r => `<strong>${esc(r.title)}</strong><small>${esc(r.kind)} · ${when(r.occurred_at)}</small><div>${esc((r.body || '').slice(0, 280))}</div>`, 'Feed sync from the phone is not connected yet.');
+}
+// Murry's hourly health check (public.device_health) and its automatic error log (public.app_errors).
+async function loadHealth() {
+  const since = new Date(Date.now() - 7 * 864e5).toISOString();
+  const [h, er] = await Promise.all([
+    sb.from('device_health').select('*').eq('external_key', 'phone').maybeSingle(),
+    sb.from('app_errors').select('*').eq('resolved', false).gte('last_at', since).order('last_at', { ascending: false }).limit(40),
+  ]);
+  const d = h.data;
+  if (!d) { $('health').innerHTML = '<p class="empty">No check-in from the phone yet.</p>'; }
+  else {
+    const age = (Date.now() - new Date(d.updated_at)) / 36e5, c = d.checks || {};
+    const pill = age > 3 ? `<span class="pill warn">No check-in for ${Math.floor(age)} h</span>`
+      : d.ok ? '<span class="pill ok">All good</span>' : `<span class="pill bad">${d.problems.length} problem${d.problems.length > 1 ? 's' : ''}</span>`;
+    const yes = (v, t) => `${v ? '✓' : '✗'} ${t}`;
+    $('health').innerHTML = `<div>${pill} <small>${esc(d.app_version)} · checked ${when(d.updated_at)}</small></div>`
+      + (d.problems?.length ? `<ul>${d.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : '')
+      + `<div class="chk">${[yes(c.service_running, 'Service'), yes(c.wake_running, 'Hey Murray'), yes(c.cloud_signed_in, 'Cloud'),
+          yes(c.exact_alarms, 'Alarms (' + (c.alarms_pending ?? 0) + ' set)'), yes(c.notification_listener, 'Message reader'),
+          yes(!(c.missing_permissions || []).length, 'Permissions')].join(' · ')}</div>`
+      + (c.crm_note ? `<div class="chk">CRM: ${esc(c.crm_note)}</div>` : '');
+  }
+  const rows = er.data || [];
+  const fixed = rows.filter(r => r.fixed_by_murry), broken = rows.filter(r => !r.fixed_by_murry);
+  $('errs').innerHTML = `<p class="chk" style="margin:.8rem 0 .2rem">Errors, last 7 days: ${broken.length} open · ${fixed.length} fixed by Murry</p>`
+    + broken.map(r => `<div class="row"><details><summary><strong>${esc(r.area)}</strong><small>${esc(r.message)} · ×${r.count} · ${when(r.last_at)} · ${esc(r.app_version)}</small></summary>`
+      + `<div style="white-space:pre-wrap;font-size:.75rem;color:var(--mut)">${esc(r.detail || '')}</div></details>`
+      + `<div class="acts"><button class="sm sec" data-t="app_errors" data-id="${r.id}" data-set='{"resolved":true}'>Resolved</button></div></div>`).join('')
+    + (fixed.length ? `<details><summary><small>What Murry fixed by itself</small></summary>${fixed.map(r =>
+      `<div class="chk">${esc(r.message)} · ×${r.count} · ${when(r.last_at)}</div>`).join('')}</details>` : '');
 }
 function list(id, rows, tpl, empty) { $(id).innerHTML = rows?.length ? rows.map(r => `<div class="row">${tpl(r)}</div>`).join('') : `<p class="empty">${empty}</p>`; }
 $('fuForm').onsubmit = async e => { e.preventDefault();
