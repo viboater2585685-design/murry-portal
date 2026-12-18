@@ -1,0 +1,153 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Murry · Lead review</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#111a2b;--row:#0f1727;--line:rgba(255,255,255,.08);--fg:#e8eef4;--mut:#8a9aab;--acc:#3b82c4;
+--hot:#ff6f61;--new:#4c9aff;--client:#3ecf8e;--follow:#f5b942}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:.7rem 1rem;display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+header h1{font-size:1.05rem;margin:0 .6rem 0 0;font-weight:600}header a{color:var(--mut);text-decoration:none;font-size:.85rem}
+.tabs{display:flex;gap:.3rem;flex-wrap:wrap}.tab{padding:.35rem .7rem;border-radius:99px;border:1px solid var(--line);background:transparent;color:var(--mut);cursor:pointer;font-size:.85rem}
+.tab.on{background:var(--acc);border-color:var(--acc);color:#fff}.tab b{font-weight:600;margin-left:.25rem}
+select,input{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:.35rem .45rem;font:inherit;font-size:.85rem}
+input[type=search]{min-width:220px}label.ck{color:var(--mut);font-size:.85rem;display:flex;gap:.3rem;align-items:center}
+.sp{flex:1}#stat{color:var(--mut);font-size:.8rem}
+.wrap{overflow:auto;height:calc(100vh - 64px)}
+table{border-collapse:separate;border-spacing:0;width:100%;min-width:1100px}
+th{position:sticky;top:0;z-index:2;background:var(--panel);text-align:left;font-weight:600;font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);padding:.5rem;border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap}
+td{padding:.45rem .5rem;border-bottom:1px solid var(--line);vertical-align:top}
+tr:nth-child(even) td{background:var(--row)}tr.done td{opacity:.55}tr.wait td:first-child{box-shadow:inset 3px 0 var(--follow)}tr.ok td:first-child{box-shadow:inset 3px 0 var(--client)}
+td.kind{white-space:nowrap;font-size:.78rem}.k{display:inline-block;padding:.05rem .45rem;border-radius:99px;border:1px solid currentColor}
+.k0{color:var(--hot)}.k1{color:var(--follow)}.k2{color:var(--new)}.k3{color:var(--client)}.k4{color:var(--mut)}
+td.name input{width:100%;min-width:150px}.nameless{color:var(--follow);font-size:.72rem}
+td a{color:#9cc4ff;text-decoration:none}td a:hover{text-decoration:underline}
+.det{color:var(--mut);font-size:.82rem;max-width:420px}.det details summary{cursor:pointer;color:var(--fg)}.msgtxt{white-space:pre-wrap;margin-top:.3rem}
+td.dec select{width:100%;min-width:180px}td.dec select+select,td.dec select+input{margin-top:.3rem}
+td.st{font-size:.78rem;color:var(--mut);max-width:220px}.saved{color:var(--client)}.wait{color:var(--follow)}.err{color:var(--hot)}
+.gate{min-height:100vh;display:grid;place-items:center;text-align:center;color:var(--mut)}.gate a{color:#fff;background:var(--acc);padding:.7rem 1.1rem;border-radius:10px;text-decoration:none;display:inline-block;margin-top:1rem}
+[hidden]{display:none!important}
+</style></head><body>
+<div class="gate" id="gate" hidden><div><h1 style="color:var(--fg)">Lead review</h1><p>Sign in on the Murry portal first.</p><a href="/">Sign in</a></div></div>
+<div id="app" hidden>
+<header>
+  <h1>Lead review</h1><a href="/">← Portal</a>
+  <div class="tabs" id="tabs"></div>
+  <select id="kind"><option value="">All kinds</option></select>
+  <select id="state"><option value="open">Undecided</option><option value="decided">Decided</option><option value="all">All</option></select>
+  <label class="ck"><input type="checkbox" id="nameless"> Numbers with no name</label>
+  <input type="search" id="q" placeholder="Search name, phone, email, boat">
+  <span class="sp"></span><span id="stat"></span>
+</header>
+<div class="wrap"><table><thead><tr>
+  <th data-s="kind_order">Type</th><th data-s="name">Name</th><th data-s="phone">Phone</th><th data-s="email">Email</th>
+  <th data-s="listing">Details</th><th data-s="day">Date</th><th>Decision</th><th data-s="decided_at">Status</th>
+</tr></thead><tbody id="rows"></tbody></table></div>
+</div>
+<script type="module">
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.105.0';
+const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
+  { auth: { experimental: { passkey: true }, persistSession: true } });
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COWORKERS = ['Josh Lowe','Maisy Messmer','Matt Ouilette','Brian Johnson','Dean Ouilette','Nick Ouilette'];
+const TAGS = [['lead','Lead'],['client','Client'],['owner','Owner'],['hot','Hot'],['prospect','Prospect'],['past_client','Past client'],['past_owner','Past owner'],
+  ['staff','BYS staff'],['broker','Broker'],['vendor','Vendor'],['surveyor','Surveyor'],['personal','Personal']];
+const SECTIONS = [['all','All'],['check','Contact check'],['bw','BoatWizard'],['murry','New in Murry']];
+let rows = [], tab = 'all', sortKey = 'kind_order', sortDir = 1, editing = null;
+
+// A name that is really a phone number (or blank): those are the ones to name.
+const nameless = r => !r.name || /^[\s+()\d.-]{7,}$/.test(r.name);
+const digits = s => (s || '').replace(/\D/g, '');
+
+function options(r) {
+  if (r.section === 'bw') return [['','-- choose --'],['approve','Approve: my lead'],['skip','Skip'],['never','Never (not mine)']];
+  if (r.section === 'murry') return [['','-- choose --'],['approve','Approve'],['exclude','Exclude from Murry']];
+  const o = [['','-- choose --'],['mine','My client'],['coworker',"Coworker's client"]];
+  if (r.fix_label) o.push(['fix', 'Fix: ' + r.fix_label]);
+  o.push(['ignore','Ignore']);
+  if (r.person_id) o.push(['exclude','Exclude from Murry']);
+  return o;
+}
+const sel = (opts, v, attrs) => `<select ${attrs}>${opts.map(([k, t]) => `<option value="${esc(k)}"${k === (v || '') ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+
+function status(r) {
+  if (!r.decided_at) return '';
+  if (!r.applied_at) return '<span class="wait">Saved · waiting for the phone</span>';
+  return `<span class="${/^Failed/.test(r.apply_result || '') ? 'err' : 'saved'}">✓ ${esc(r.apply_result || 'Done')}</span>`;
+}
+
+function rowHtml(r) {
+  const tel = digits(r.phone), dr = r.dr_lead_id ? `<a href="https://app.dealerrock.com/Leads/View/${esc(r.dr_lead_id)}" target="_blank" rel="noopener">DealerRock ↗</a>` : '';
+  const det = [r.listing && `<b>${esc(r.listing)}</b>`, r.rep_name && `Listing rep: ${esc(r.rep_name)}`, r.source && esc(r.source), esc(r.detail), dr]
+    .filter(Boolean).join(' · ');
+  const extra = r.section === 'murry' ? sel([['', `Tag: ${r.sugg_tag ? 'suggested ' + r.sugg_tag : 'Lead'}`], ...TAGS], r.new_tag, `data-f="new_tag" data-id="${r.id}"`)
+    + (r.sugg_boat ? `<div class="det">Boat: ${esc(r.sugg_boat)}</div>` : '')
+    : r.decision === 'coworker' ? sel([['','Which coworker?'], ...COWORKERS.map(c => [c, c])], r.coworker, `data-f="coworker" data-id="${r.id}"`) : '';
+  const cls = r.applied_at ? 'ok done' : r.decided_at ? 'wait' : '';
+  return `<tr class="${cls}" data-row="${r.id}">
+    <td class="kind"><span class="k k${Math.min(4, Math.max(0, r.kind_order + 1))}">${esc(r.kind)}</span></td>
+    <td class="name">${nameless(r) ? '<div class="nameless">No name yet</div>' : ''}<input data-f="new_name" data-id="${r.id}" value="${esc(r.new_name || '')}" placeholder="${esc(r.name || 'Name')}"></td>
+    <td>${tel ? `<a href="tel:${tel}">${esc(r.phone)}</a>` : ''}</td>
+    <td>${r.email ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : ''}</td>
+    <td class="det">${det}${r.message ? `<details><summary>Message</summary><div class="msgtxt">${esc(r.message)}</div></details>` : ''}</td>
+    <td style="white-space:nowrap;color:var(--mut)">${esc(r.day)}</td>
+    <td class="dec">${sel(options(r), r.decision, `data-f="decision" data-id="${r.id}"`)}${extra}</td>
+    <td class="st">${status(r)}</td></tr>`;
+}
+
+function render() {
+  const q = $('q').value.trim().toLowerCase(), qd = digits(q), kind = $('kind').value, st = $('state').value, nl = $('nameless').checked;
+  const inTab = rows.filter(r => tab === 'all' || r.section === tab);
+  const shown = inTab.filter(r => (!kind || r.kind === kind)
+    && (st === 'all' || (st === 'open' ? !r.decided_at : !!r.decided_at))
+    && (!nl || nameless(r))
+    && (!q || [r.name, r.new_name, r.email, r.listing, r.rep_name, r.detail].some(v => (v || '').toLowerCase().includes(q)) || (qd.length >= 3 && digits(r.phone).includes(qd))));
+  shown.sort((a, b) => { const x = a[sortKey] ?? '', y = b[sortKey] ?? '';
+    return (x > y ? 1 : x < y ? -1 : (a.name || '').localeCompare(b.name || '')) * sortDir; });
+  $('rows').innerHTML = shown.map(rowHtml).join('') || '<tr><td colspan="8" style="color:var(--mut);padding:2rem">Nothing here.</td></tr>';
+  const open = rows.filter(r => !r.decided_at).length, wait = rows.filter(r => r.decided_at && !r.applied_at).length;
+  $('stat').textContent = `${shown.length} shown · ${open} undecided · ${wait} waiting for phone`;
+  $('tabs').innerHTML = SECTIONS.map(([k, t]) => `<button class="tab${tab === k ? ' on' : ''}" data-tab="${k}">${t}<b>${rows.filter(r => (k === 'all' || r.section === k) && !r.decided_at).length}</b></button>`).join('');
+  const kinds = [...new Set(inTab.map(r => r.kind))].sort();
+  $('kind').innerHTML = '<option value="">All kinds</option>' + kinds.map(k => `<option${k === kind ? ' selected' : ''}>${esc(k)}</option>`).join('');
+}
+
+async function load() {
+  if (editing) return; // don't redraw under the cursor
+  const out = []; let from = 0;
+  for (;;) { const { data, error } = await sb.from('review_items').select('*').eq('active', true).order('kind_order').range(from, from + 999);
+    if (error) { $('stat').textContent = 'Could not load: ' + error.message; return; }
+    out.push(...data); if (data.length < 1000) break; from += 1000; }
+  rows = out; render();
+}
+
+// Every change saves at once; the phone applies it within about a minute.
+async function save(id, field, value) {
+  const r = rows.find(x => x.id === id); if (!r) return;
+  r[field] = value || null;
+  const patch = { [field]: value || null, decided_at: new Date().toISOString(), applied_at: null, apply_result: null };
+  if (field === 'decision' && value !== 'coworker') patch.coworker = null;
+  if (!r.decision && !r.new_name && !r.new_tag) { patch.decided_at = null; }
+  Object.assign(r, patch);
+  const { error } = await sb.from('review_items').update(patch).eq('id', id);
+  if (error) alert('Not saved: ' + error.message);
+  render();
+}
+
+document.addEventListener('change', e => { const el = e.target.closest('[data-f]'); if (!el) return;
+  save(Number(el.dataset.id), el.dataset.f, el.value.trim()); });
+document.addEventListener('focusin', e => { if (e.target.matches('input[data-f]')) editing = e.target; });
+document.addEventListener('focusout', e => { if (e.target === editing) editing = null; });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input[data-f]')) e.target.blur(); });
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; render(); return; }
+  const h = e.target.closest('th[data-s]'); if (h) { const k = h.dataset.s; sortDir = sortKey === k ? -sortDir : 1; sortKey = k; render(); } });
+['q','kind','state','nameless'].forEach(id => $(id).addEventListener('input', render));
+
+const { data: { session } } = await sb.auth.getSession();
+if (!session) { $('gate').hidden = false; }
+else {
+  const { data: owner } = await sb.rpc('is_owner');
+  if (owner !== true) { $('gate').hidden = false; }
+  else { $('app').hidden = false; await load(); setInterval(load, 30000); }
+}
+</script></body></html>
