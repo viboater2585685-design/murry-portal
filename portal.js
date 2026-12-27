@@ -1,5 +1,5 @@
 import { createClient } from '/vendor/supabase-2.105.0.js';
-import { GROUPS, TAGS, tagLabel, buildFiles, boardOrder, byDue, hiddenNames, isHidden, dueBucket, matches, norm, healthState, finder, pipeline, TIERS, alertText, initials, ago } from '/board.js';
+import { GROUPS, TAGS, tagLabel, buildFiles, boardOrder, byDue, hiddenNames, isHidden, dueBucket, matches, norm, healthState, finder, pipeline, TIERS, alertText, initials, ago, waiting } from '/board.js';
 const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
   { auth: { experimental: { passkey: true }, detectSessionInUrl: true, persistSession: true } });
 const $ = id => document.getElementById(id);
@@ -70,7 +70,7 @@ function open() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('app').hidden) load(); });
 
 // ---------- data ----------
-let D = null, view = { name: 'clients' }, loading = false, more = {}, kind = 'all', tier = '', callHits = { q: '', ids: new Set() };
+let D = null, view = { name: 'clients' }, loading = false, more = {}, kind = 'all', tier = '', only = '', callHits = { q: '', ids: new Set() };
 const cache = new Map(); // call id -> transcript, fetched only when opened
 
 async function all(make) {
@@ -93,9 +93,12 @@ async function load() {
       all(() => sb.from('app_errors').select('*').eq('resolved', false).gte('last_at', week).order('last_at', { ascending: false }).order('id')),
       all(() => sb.from('items').select('*').eq('status', 'open').order('id')),
     ]);
+    const finished = !more.done ? [] : (await Promise.all(['follow_ups', 'tasks'].map(async table => { // the latest 100 of each, only once asked for
+      const { data, error } = await sb.from(table).select('*').eq('status', 'done').order('done_at', { ascending: false, nullsFirst: false }).order('id').limit(100);
+      if (error) throw error; return data.map(r => ({ table, r })); }))).flat();
     const hidden = hiddenNames(contacts), ok = (r, k) => !isHidden(hidden, r[k]);
     D = { contacts: contacts.filter(r => ok(r, 'name')), calls: calls.filter(r => ok(r, 'contact_name')), feed: feed.filter(r => ok(r, 'title')), followUps: followUps.filter(r => ok(r, 'contact_name')),
-      tasks: tasks.filter(r => ok(r, 'contact_name')), inquiries: inquiries.filter(r => ok(r, 'name')), items, review, health, errors, at: Date.now() };
+      tasks: tasks.filter(r => ok(r, 'contact_name')), inquiries: inquiries.filter(r => ok(r, 'name')), items, finished: finished.filter(x => ok(x.r, 'contact_name')).sort((a, b) => new Date(b.r.done_at || 0) - new Date(a.r.done_at || 0)), review, health, errors, at: Date.now() };
     D.files = buildFiles(D); D.find = finder(D.files, f => f.c); D.pipe = pipeline(D); D.todo = [...D.followUps.map(r => ({ table: 'follow_ups', r })), ...D.tasks.map(r => ({ table: 'tasks', r })), ...D.items.map(r => ({ table: 'items', r }))].sort(byDue);
     $('bad').hidden = true;
     render(true);
@@ -110,7 +113,7 @@ async function load() {
 const busy = () => { const a = document.activeElement; return !!a?.closest?.('#main') && a.matches('input:not([type=checkbox]),textarea,select') || !!document.querySelector('#main details[open]'); };
 function render(background) {
   if (!D) return;
-  const openAlerts = D.feed.filter(r => r.status === 'open').length + D.inquiries.length;
+  const openAlerts = D.feed.filter(r => waiting(r)).length + D.inquiries.length;
   $('nAlerts').textContent = openAlerts || ''; $('nTodo').textContent = D.todo.length || ''; $('nReview').textContent = D.review || '';
   $('fresh').textContent = 'Updated ' + new Date(D.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   healthPill();
@@ -171,8 +174,9 @@ function file() {
     ${log.map(x => event(x)).join('') || '<p class="empty">Nothing recorded yet.</p>'}</section>
   <aside><section class="panel"><h2>To do</h2>${f.todo.map(t => todoRow(t)).join('') || '<p class="empty">Nothing open.</p>'}${addForm(f.c.name)}</section>
     <section class="panel"><h2>Details</h2><dl><dt>Phone</dt><dd>${phones.map(p => `<a href="tel:${esc(p)}">${esc(phone(p))}</a>`).join('<br>') || 'None'}</dd><dt>Email</dt><dd>${mails.map(m => `<a href="mailto:${esc(m)}">${esc(m)}</a>`).join('<br>') || 'None'}</dd>
-      <dt>Boat</dt><dd>${esc(boat(f) || 'None')}</dd><dt><label for="tag">Tag</label></dt><dd><select id="tag" data-contact="${esc(f.c.id)}">${tags.map(([k, l]) => `<option value="${esc(k)}"${k === f.tag ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></dd>
-      ${f.c.notes ? `<dt>Notes</dt><dd class="pre">${esc(f.c.notes)}</dd>` : ''}</dl></section></aside></div>`;
+      <dt><label for="boatIn">Boat</label></dt><dd><form id="boat" data-id="${esc(f.c.id)}"><input id="boatIn" name="boat" value="${esc(boat(f))}" placeholder="The boat they own or want" maxlength="200"><button class="sm sec">Save</button></form></dd><dt><label for="tag">Tag</label></dt><dd><select id="tag" data-contact="${esc(f.c.id)}">${tags.map(([k, l]) => `<option value="${esc(k)}"${k === f.tag ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></dd>
+      ${f.c.notes ? `<dt>Notes</dt><dd class="pre">${esc(f.c.notes)}</dd>` : ''}</dl>
+      <details class="cut"><summary>Exclude from Murry</summary><p class="mut">Murry stops capturing them, and your phone deletes the alerts, messages and call notes it has from them.</p><button class="sm sec" data-cut="${esc(f.c.id)}">Exclude ${esc(f.c.name)}</button></details></section></aside></div>`;
 }
 const phone = p => { const d = String(p).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : p; };
 const addForm = who => `<form class="add" id="add"><input name="title" aria-label="New to-do" placeholder="Add a to-do" required maxlength="500"><div class="two">${who === undefined ? '<input name="who" aria-label="Who it is for" placeholder="Who (optional)" maxlength="200">' : `<input type="hidden" name="who" value="${esc(who)}">`}<input name="due" type="date" aria-label="Due date"></div>
@@ -192,21 +196,28 @@ function pipe() {
   <section class="panel"><div class="colh"><h2>To do</h2><span class="mut">${D.todo.length} open</span></div>${D.todo.slice(0, 8).map(t => todoRow(t, true)).join('') || '<p class="empty">Nothing to do.</p>'}${D.todo.length > 8 ? '<button class="sec" data-go="#todo">See all</button>' : ''}</section></div>`;
 }
 function pipeRow({ r, tier: t }) {
-  const waiting = r.status === 'open' || (r.status === 'snoozed' && new Date(r.snoozed_until || 0) <= Date.now()), at = `data-t="feed_events" data-id="${r.id}"`;
+  const at = `data-t="feed_events" data-id="${r.id}"`;
   return `<div class="pr b-${t}"><span class="av" aria-hidden="true">${esc(initials(r.title))}</span><div><div class="r"><strong>${who1(r.title)}</strong><small title="${esc(when(r.occurred_at))}">${ago(r.occurred_at)}</small></div>
     <small><b class="tier">${TIERS.find(([k]) => k === t)[1]}</b> ${esc(KIND[r.kind] || r.kind)}</small><div class="pre">${esc(alertText(r))}</div>
-    <div class="acts">${waiting ? `<button class="sm" data-act="done" ${at}>Done</button><button class="sm sec" data-act="snooze" ${at}>Snooze a day</button>`
+    <div class="acts">${waiting(r) ? `<button class="sm" data-act="done" ${at}>Done</button><button class="sm sec" data-act="snooze" ${at}>Snooze a day</button><button class="sm sec" data-task="${r.id}">Make to-do</button>`
       : `<small>${r.status === 'snoozed' ? 'Snoozed until ' + when(r.snoozed_until) : 'Handled'}</small><button class="sm sec" data-act="reopen" ${at}>Reopen</button>`}</div></div></div>`;
 }
 function alerts() {
-  const open = D.feed.filter(r => r.status === 'open');
+  const rows = D.pipe.all, open = rows.filter(x => waiting(x.r)), handled = rows.filter(x => !waiting(x.r)), fits = x => !only || x.tier === only || x.r.kind === only;
+  const chips = [['', 'All'], ...TIERS.map(([k, , l]) => [k, l]), ...[...new Set(rows.map(x => x.r.kind))].filter(k => k !== 'other').sort().map(k => [k, KIND[k] || k])];
+  const o = open.filter(fits), h = handled.filter(fits), n = more.handled || 0;
   return `<div class="stack">${D.inquiries.length ? `<section class="panel"><h2>Website inquiries</h2>${D.inquiries.map(r => `<div class="ev"><div class="k"><strong>Website</strong>${day(r.created_at)}</div><div><strong>${who1(r.name)}</strong> <small>${esc([r.phone, r.email, r.boat].filter(Boolean).join(' · '))}</small><div class="pre">${esc(r.message)}</div>
     <div class="acts"><button class="sm" data-act="handled" data-t="inquiries" data-id="${r.id}">Handled</button></div></div></div>`).join('')}</section>` : ''}
-    <section class="panel"><h2>Open alerts</h2>${open.map(r => event({ type: r.kind, at: r.occurred_at, r })).join('') || '<p class="empty">Nothing waiting.</p>'}</section></div>`;
+    <section class="panel"><h2>Open alerts</h2><div class="acts">${chips.map(([k, l]) => `<button class="sm ${k === only ? '' : 'sec'}" aria-pressed="${k === only}" data-only="${esc(k)}">${esc(l)} ${(k ? open.filter(x => x.tier === k || x.r.kind === k) : open).length}</button>`).join('')}</div>
+      ${o.map(pipeRow).join('') || '<p class="empty">Nothing waiting.</p>'}</section>
+    ${h.length ? `<section class="panel"><h2>Handled and snoozed</h2>${h.slice(0, n).map(pipeRow).join('')}${h.length > n ? `<button class="sec" data-more="handled">${n ? 'Show 25 more' : `Show ${h.length}`}</button>` : ''}</section>` : ''}</div>`;
 }
+const doneRow = ({ table, r }) => `<div class="ev"><div class="k">${r.done_at ? day(r.done_at) : ''}</div><div>${esc(r.title)}<br><small>${TODO[table]}${r.contact_name ? ', ' + who1(r.contact_name) : ''}</small>
+  <div class="acts"><button class="sm sec" data-act="reopen" data-t="${table}" data-id="${r.id}">Reopen</button></div></div></div>`;
 function todo() {
   const B = [['over', 'Overdue'], ['today', 'Today'], ['later', 'Coming up'], ['none', 'No date']];
-  return `<div class="two-pane"><div class="stack">${B.map(([b, name]) => { const l = D.todo.filter(t => dueBucket(t.r.due_at) === b); return l.length ? `<section class="panel"><h2>${name}</h2>${l.map(t => todoRow(t, true)).join('')}</section>` : ''; }).join('') || '<p class="empty">Nothing to do.</p>'}</div>
+  return `<div class="two-pane"><div class="stack">${B.map(([b, name]) => { const l = D.todo.filter(t => dueBucket(t.r.due_at) === b); return l.length ? `<section class="panel"><h2>${name}</h2>${l.map(t => todoRow(t, true)).join('')}</section>` : ''; }).join('') || '<p class="empty">Nothing to do.</p>'}
+    <section class="panel"><h2>Finished</h2>${!more.done ? '<button class="sec" data-more="done">Show finished to-dos</button>' : D.finished.map(doneRow).join('') || '<p class="empty">Nothing finished yet.</p>'}</section></div>
     <section class="panel"><h2>New to-do</h2>${addForm()}</section></div>`;
 }
 function calls() {
@@ -308,25 +319,54 @@ const ACTS = {
   exclude: () => [{ review_status: 'excluded', reviewed_at: now() }, 'Excluded. Murry will stop capturing them and clear what it has.', { review_status: 'pending', reviewed_at: null }],
   done: t => t === 'items' ? [{ status: 'done', completed_at: now() }, 'Done', { status: 'open', completed_at: null }] : [{ status: 'done', ...(stamp(t).updated_at && { done_at: now() }), ...stamp(t) }, 'Done', { status: 'open', ...(stamp(t).updated_at && { done_at: null }), ...stamp(t) }],
   snooze: () => [{ status: 'snoozed', snoozed_until: new Date(Date.now() + 864e5).toISOString() }, 'Snoozed until tomorrow', { status: 'open', snoozed_until: null }],
-  reopen: (t, r) => [{ status: 'open', snoozed_until: null }, 'Reopened', { status: r.status, snoozed_until: r.snoozed_until }],
+  reopen: (t, r) => t !== 'feed_events' ? [{ status: 'open', done_at: null, ...stamp(t) }, 'Reopened', { status: 'done', done_at: r.done_at, ...stamp(t) }] : [{ status: 'open', snoozed_until: null }, 'Reopened', { status: r.status, snoozed_until: r.snoozed_until }],
   handled: () => [{ status: 'handled', handled_at: now() }, 'Handled', { status: 'open', handled_at: null }],
   resolved: () => [{ resolved: true }, 'Marked resolved', { resolved: false }],
 };
 document.addEventListener('click', async e => {
   const a = e.target.closest('a.who');
   if (a) { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); return go(a.hash); }
-  const b = e.target.closest('[data-act],[data-go],[data-back],[data-more],[data-kind],[data-tier],[data-view]'); if (!b) return;
+  const b = e.target.closest('[data-act],[data-go],[data-back],[data-more],[data-kind],[data-tier],[data-only],[data-task],[data-cut],[data-view]'); if (!b) return;
   const d = b.dataset;
   if (d.back) return history.back();
   if (d.go) return go(d.go);
   if (d.view) return go('#' + d.view);
   if (d.tier !== undefined) { tier = d.tier === tier ? '' : d.tier; more.pipe = 0; render(); $('main').querySelector(`[data-tier="${tier || d.tier || 'hot'}"]`)?.focus(); return; }
+  if (d.only !== undefined) { only = d.only; more.handled = 0; render(); $('main').querySelector(`[data-only="${CSS.escape(only)}"]`)?.focus(); return; }
+  if (d.task) return makeTodo(D.feed.find(r => String(r.id) === d.task), b);
+  if (d.cut) return cut(D.contacts.find(c => String(c.id) === d.cut), b);
   if (d.kind) { kind = d.kind; return render(); }
-  if (d.more) { more[d.more] = d.more === 'calls' ? (more.calls || 50) + 50 : d.more === 'pipe' ? (more.pipe || 25) + 25 : true; return render(); }
-  const [patch, text, back] = ACTS[d.act](d.t, D.feed.find(r => r.id === d.id));
+  if (d.more === 'done') { more.done = true; b.disabled = true; return refresh(); }
+  if (d.more) { more[d.more] = d.more === 'handled' ? (more.handled || 0) + 25 : d.more === 'calls' ? (more.calls || 50) + 50 : d.more === 'pipe' ? (more.pipe || 25) + 25 : true; return render(); }
+  const [patch, text, back] = ACTS[d.act](d.t, d.t === 'feed_events' ? D.feed.find(r => String(r.id) === d.id) : D.finished.find(x => x.table === d.t && String(x.r.id) === d.id)?.r);
   b.disabled = true;
   if (!await save(d.t, d.id, patch)) { b.disabled = false; if (b.type === 'checkbox') b.checked = false; return; }
   toast(text, async () => { if (await save(d.t, d.id, back)) refresh(); }); refresh();
+});
+// Same as Make task on the phone: the to-do now holds the work, so the alert closes.
+async function makeTodo(r, b) {
+  b.disabled = true;
+  const text = alertText(r), key = 'portal:' + crypto.randomUUID();
+  const { data, error } = await sb.from('tasks').insert({ external_key: key, title: `${KIND[r.kind] || 'Alert'} from ${r.title}: ${(text.split('\n').find(l => l.trim()) || '').trim().slice(0, 70)}`,
+    contact_name: r.title || '', notes: text.slice(0, 4000), source: 'feed', source_ref: r.external_key || '', due_at: null, due_text: '' }).select('id').single();
+  if (error) { b.disabled = false; toast('Not added: ' + error.message); return; }
+  const back = { status: r.status, snoozed_until: r.snoozed_until ?? null };
+  if (await save('feed_events', r.id, { status: 'done' })) toast('Moved to To do', async () => {
+    if (await save('tasks', data.id, { status: 'deleted', ...stamp('tasks') }) && await save('feed_events', r.id, back)) refresh(); });
+  else toast('Added to To do, but the alert is still open. Click Done on it.');
+  refresh();
+}
+async function cut(c, b) {
+  b.disabled = true; const tags = c.tags || [];
+  if (!await save('contacts', c.id, { review_status: 'excluded', reviewed_at: now() })) { b.disabled = false; return; }
+  toast(`${c.name} is excluded`, async () => { if (await save('contacts', c.id, { review_status: 'approved', tags })) refresh(); });
+  go('#clients'); refresh();
+}
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'boat') return; e.preventDefault();
+  const c = D.contacts.find(x => String(x.id) === e.target.dataset.id), v = new FormData(e.target).get('boat').trim(), old = { boats: c.boats || [], boat_interest: c.boat_interest ?? null };
+  if (!await save('contacts', c.id, { boats: v ? [v] : [], boat_interest: v || null })) return;
+  toast(v ? 'Boat saved' : 'Boat cleared', async () => { if (await save('contacts', c.id, old)) refresh(); }); refresh();
 });
 document.addEventListener('change', async e => {
   const s = e.target.closest('[data-contact]'); if (!s) return;

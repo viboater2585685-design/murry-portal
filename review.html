@@ -53,7 +53,7 @@ nav b{margin-left:6px;color:#f7cd76;font-weight:600}
 </div>
 <script type="module">
 import { createClient } from '/vendor/supabase-2.105.0.js';
-import { hiddenNames, isHidden, healthState } from '/board.js';
+import { hiddenNames, isHidden, healthState, waiting } from '/board.js';
 const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
   { auth: { experimental: { passkey: true }, persistSession: true } });
 const $ = id => document.getElementById(id);
@@ -159,18 +159,18 @@ async function load() {
 
 // The same counts and phone status the other pages show in the menu.
 async function loadMenu() {
-  const names = async (table, col, field, value) => {
+  const names = async (table, col, field, ...values) => {
     const out = [];
-    for (let from = 0; ; from += 1000) { const { data, error } = await sb.from(table).select(col).eq(field, value).order('id').range(from, from + 999);
+    for (let from = 0; ; from += 1000) { const { data, error } = await sb.from(table).select(col).in(field, values).order('id').range(from, from + 999);
       if (error) throw error; out.push(...data); if (data.length < 1000) return out; }
   };
   try {
-    const [excluded, feed, inquiries, followUps, tasks, phone] = await Promise.all([names('contacts', 'name,review_status,phone,phones,email,emails', 'review_status', 'excluded'), names('feed_events', 'title', 'status', 'open'),
+    const [excluded, feed, inquiries, followUps, tasks, phone] = await Promise.all([names('contacts', 'name,review_status,phone,phones,email,emails', 'review_status', 'excluded'), names('feed_events', 'title,status,snoozed_until', 'status', 'open', 'snoozed'),
       names('inquiries', 'name', 'status', 'open'), names('follow_ups', 'contact_name', 'status', 'open'), names('tasks', 'contact_name', 'status', 'open'),
       sb.from('device_health').select('*').eq('external_key', 'phone').maybeSingle()]);
     if (phone.error) throw phone.error;
     const hidden = hiddenNames(excluded), n = (list, k) => list.filter(r => !isHidden(hidden, r[k])).length;
-    $('nAlerts').textContent = n(feed, 'title') + n(inquiries, 'name') || ''; $('nTodo').textContent = n(followUps, 'contact_name') + n(tasks, 'contact_name') || '';
+    $('nAlerts').textContent = n(feed.filter(r => waiting(r)), 'title') + n(inquiries, 'name') || ''; $('nTodo').textContent = n(followUps, 'contact_name') + n(tasks, 'contact_name') || '';
     const [c, t] = healthState(phone.data); $('health').className = 'pill ' + c; $('health').textContent = t;
   } catch (e) { $('health').className = 'pill warn'; $('health').textContent = "Couldn't refresh menu"; $('health').title = e.message || String(e); return; }
   $('health').title = '';

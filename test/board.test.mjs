@@ -1,7 +1,7 @@
 // node --test test/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFiles, boardOrder, mentions, hiddenNames, isHidden, dueBucket, matches, healthState, finder, pipeline, alertText, initials } from '../board.js';
+import { buildFiles, boardOrder, mentions, hiddenNames, isHidden, dueBucket, matches, healthState, finder, pipeline, alertText, initials, waiting } from '../board.js';
 const now = Date.parse('2027-01-05T18:00:00Z'), ago = d => new Date(now - d * 864e5).toISOString();
 const con = (name, tag, x = {}) => ({ name, tags: tag ? [tag] : [], review_status: 'approved', ...x });
 const data = x => ({ contacts: [], calls: [], feed: [], followUps: [], tasks: [], ...x });
@@ -69,4 +69,8 @@ test('pipeline groups follow the phone: tag, buying words, known people, then ne
 test('alert text drops the opening the row already shows', () => {
   assert.equal(alertText({ body: 'Text: Pat Doe\nSee you: 9am' }), 'See you: 9am'); assert.equal(alertText({ body: 'Email from Pat Doe: about the offer\nTo do: reply' }), 'about the offer\nTo do: reply');
   assert.equal(alertText({ body: 'SignNow\nSigned' }), 'Signed'); assert.equal(alertText({ body: 'Just a line' }), 'Just a line'); assert.equal(initials('pat doe'), 'PD'); assert.equal(initials('360-555'), '#');
+});
+test('an alert waits while open or once its snooze ends; personal contacts stay in Alerts only', () => {
+  assert.ok(waiting({ status: 'open' }, now)); assert.ok(waiting({ status: 'snoozed', snoozed_until: ago(1) }, now)); assert.ok(!waiting({ status: 'snoozed', snoozed_until: ago(-1) }, now)); assert.ok(!waiting({ status: 'done' }, now));
+  const p = pipeline(data({ contacts: [con('Home Friend', 'personal')], feed: [{ title: 'Home Friend', kind: 'text', body: 'x', occurred_at: ago(1) }] }), now); assert.equal(p.rows.length, 0); assert.equal(p.all.length, 1);
 });
