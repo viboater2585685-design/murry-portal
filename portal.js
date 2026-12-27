@@ -1,5 +1,5 @@
 import { createClient } from '/vendor/supabase-2.105.0.js';
-import { GROUPS, TAGS, tagLabel, buildFiles, boardOrder, byDue, hiddenNames, isHidden, dueBucket, matches, norm, healthState } from '/board.js';
+import { GROUPS, TAGS, tagLabel, buildFiles, boardOrder, byDue, hiddenNames, isHidden, dueBucket, matches, norm, healthState, finder, pipeline, TIERS, alertText, initials, ago } from '/board.js';
 const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
   { auth: { experimental: { passkey: true }, detectSessionInUrl: true, persistSession: true } });
 const $ = id => document.getElementById(id);
@@ -70,7 +70,7 @@ function open() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('app').hidden) load(); });
 
 // ---------- data ----------
-let D = null, view = { name: 'clients' }, loading = false, more = {}, kind = 'all', callHits = { q: '', ids: new Set() };
+let D = null, view = { name: 'clients' }, loading = false, more = {}, kind = 'all', tier = '', callHits = { q: '', ids: new Set() };
 const cache = new Map(); // call id -> transcript, fetched only when opened
 
 async function all(make) {
@@ -95,7 +95,7 @@ async function load() {
     const hidden = hiddenNames(contacts), ok = (r, k) => !isHidden(hidden, r[k]);
     D = { contacts: contacts.filter(r => ok(r, 'name')), calls: calls.filter(r => ok(r, 'contact_name')), feed: feed.filter(r => ok(r, 'title')), followUps: followUps.filter(r => ok(r, 'contact_name')),
       tasks: tasks.filter(r => ok(r, 'contact_name')), inquiries: inquiries.filter(r => ok(r, 'name')), review, health, errors, at: Date.now() };
-    D.files = buildFiles(D); D.byName = new Map(D.files.map(f => [f.key, f])); D.todo = [...D.followUps.map(r => ({ table: 'follow_ups', r })), ...D.tasks.map(r => ({ table: 'tasks', r }))].sort(byDue);
+    D.files = buildFiles(D); D.find = finder(D.files, f => f.c); D.pipe = pipeline(D); D.todo = [...D.followUps.map(r => ({ table: 'follow_ups', r })), ...D.tasks.map(r => ({ table: 'tasks', r }))].sort(byDue);
     $('bad').hidden = true;
     render(true);
   } catch (e) {
@@ -116,11 +116,11 @@ function render(background) {
   if (background && busy()) return;
   document.querySelectorAll('[data-view]').forEach(b => b.closest('nav') && (b.dataset.view === (view.name === 'client' ? 'clients' : view.name) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   const q = $('q').value.trim();
-  $('main').innerHTML = q ? searchView(q) : ({ clients: board, client: file, alerts, todo, calls, health })[view.name]();
+  $('main').innerHTML = q ? searchView(q) : ({ clients: board, pipeline: pipe, client: file, alerts, todo, calls, health })[view.name]();
 }
 const file1 = f => `#client/${encodeURIComponent(f.c.external_key || f.c.id)}`;
 // A name anywhere opens that client's file, except inside that same file.
-const who1 = name => { const f = D.byName.get(norm(name)); return f && !(view.name === 'client' && file1(f) === location.hash) ? `<a class="who" href="${esc(file1(f))}">${esc(name)}</a>` : esc(name); };
+const who1 = name => { const f = D.find(name); return f && !(view.name === 'client' && file1(f) === location.hash) ? `<a class="who" href="${esc(file1(f))}">${esc(name)}</a>` : esc(name); };
 const boat = f => (f.c.boats || []).join(', ') || f.c.boat_interest || '';
 const last = f => f.last ? `${f.last.type === 'call' ? 'Call' : KIND[f.last.type] || 'Alert'} ${day(f.last.at)}` : 'No contact in Murry yet';
 const KIND = { call: 'Call', text: 'Text', whatsapp: 'WhatsApp', email: 'Email', bys: 'BYS email', contract: 'Contract', voicemail: 'Voicemail', web: 'Website', other: 'Alert' };
@@ -172,6 +172,25 @@ const phone = p => { const d = String(p).replace(/\D/g, '').replace(/^1(?=\d{10}
 const addForm = who => `<form class="add" id="add"><input name="title" aria-label="New to-do" placeholder="Add a to-do" required maxlength="500"><div class="two">${who === undefined ? '<input name="who" aria-label="Who it is for" placeholder="Who (optional)" maxlength="200">' : `<input type="hidden" name="who" value="${esc(who)}">`}<input name="due" type="date" aria-label="Due date"></div>
   ${who === undefined ? '<textarea name="notes" aria-label="Notes" rows="2" placeholder="Notes"></textarea>' : ''}<button class="sm" type="submit">Add</button></form>`;
 
+// The phone's Pipeline: what came in today and this week, by group, with the next to-dos beside it.
+function pipe() {
+  const P = D.pipe, list = tier ? P.week.filter(x => x.tier === tier) : P.rows, n = more.pipe || 25, total = P.week.length;
+  const hour = new Date().getHours(), label = TIERS.find(([k]) => k === tier)?.[2];
+  return `<div class="ph"><h1>${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}, Jason</h1><p class="mut">${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p></div>
+  <section class="panel hero"><div class="big"><div><strong>${P.today}</strong> ${P.today === 1 ? 'new touchpoint' : 'new touchpoints'} today</div><div><strong>${total}</strong> in the last 7 days</div></div>
+    <div class="seg" aria-hidden="true">${TIERS.filter(([k]) => P.count[k]).map(([k]) => `<i class="b-${k}" style="flex:${P.count[k]}"></i>`).join('')}</div>
+    <div class="stats">${TIERS.map(([k, , l]) => `<button class="stat" data-tier="${k}" aria-pressed="${k === tier}"><i class="b-${k}"></i><strong>${P.count[k]}</strong>${l}</button>`).join('')}<button class="stat" data-go="#todo"><i class="b-todo"></i><strong>${D.todo.length}</strong>To do</button></div></section>
+  <div class="two-pane pp"><section class="panel"><div class="colh"><h2>${tier ? `${label}, last 7 days` : 'Latest'}</h2><span class="mut">${list.length}</span>${tier ? '<button class="sm sec" data-tier="">Show everything</button>' : ''}</div>
+    ${list.slice(0, n).map(pipeRow).join('') || `<p class="empty">${tier ? 'None in the last 7 days.' : 'All quiet. New buyer and seller inquiries land here.'}</p>`}${list.length > n ? '<button class="sec" data-more="pipe">Show 25 more</button>' : ''}</section>
+  <section class="panel"><div class="colh"><h2>To do</h2><span class="mut">${D.todo.length} open</span></div>${D.todo.slice(0, 8).map(t => todoRow(t, true)).join('') || '<p class="empty">Nothing to do.</p>'}${D.todo.length > 8 ? '<button class="sec" data-go="#todo">See all</button>' : ''}</section></div>`;
+}
+function pipeRow({ r, tier: t }) {
+  const waiting = r.status === 'open' || (r.status === 'snoozed' && new Date(r.snoozed_until || 0) <= Date.now()), at = `data-t="feed_events" data-id="${r.id}"`;
+  return `<div class="pr b-${t}"><span class="av" aria-hidden="true">${esc(initials(r.title))}</span><div><div class="r"><strong>${who1(r.title)}</strong><small title="${esc(when(r.occurred_at))}">${ago(r.occurred_at)}</small></div>
+    <small><b class="tier">${TIERS.find(([k]) => k === t)[1]}</b> ${esc(KIND[r.kind] || r.kind)}</small><div class="pre">${esc(alertText(r))}</div>
+    <div class="acts">${waiting ? `<button class="sm" data-act="done" ${at}>Done</button><button class="sm sec" data-act="snooze" ${at}>Snooze a day</button>`
+      : `<small>${r.status === 'snoozed' ? 'Snoozed until ' + when(r.snoozed_until) : 'Handled'}</small><button class="sm sec" data-act="reopen" ${at}>Reopen</button>`}</div></div></div>`;
+}
 function alerts() {
   const open = D.feed.filter(r => r.status === 'open');
   return `<div class="stack">${D.inquiries.length ? `<section class="panel"><h2>Website inquiries</h2>${D.inquiries.map(r => `<div class="ev"><div class="k"><strong>Website</strong>${day(r.created_at)}</div><div><strong>${who1(r.name)}</strong> <small>${esc([r.phone, r.email, r.boat].filter(Boolean).join(' · '))}</small><div class="pre">${esc(r.message)}</div>
@@ -225,7 +244,7 @@ document.addEventListener('toggle', async e => {
 // ---------- moving around ----------
 function route() {
   const [name, id] = location.hash.slice(1).split('/');
-  view = ['clients', 'client', 'alerts', 'todo', 'calls', 'health'].includes(name) ? { name, id: decodeURIComponent(id || '') } : { name: 'clients' };
+  view = ['clients', 'pipeline', 'client', 'alerts', 'todo', 'calls', 'health'].includes(name) ? { name, id: decodeURIComponent(id || '') } : { name: 'clients' };
   const s = history.state || {}; // the search and scroll position this screen was left with
   kind = 'all'; $('q').value = s.q || ''; s.q ? search() : render(); window.scrollTo(0, s.y || 0);
 }
@@ -279,20 +298,22 @@ const now = () => new Date().toISOString(), stamp = t => t === 'follow_ups' || t
 const ACTS = {
   done: t => [{ status: 'done', ...(stamp(t).updated_at && { done_at: now() }), ...stamp(t) }, 'Done', { status: 'open', ...(stamp(t).updated_at && { done_at: null }), ...stamp(t) }],
   snooze: () => [{ status: 'snoozed', snoozed_until: new Date(Date.now() + 864e5).toISOString() }, 'Snoozed until tomorrow', { status: 'open', snoozed_until: null }],
+  reopen: (t, r) => [{ status: 'open', snoozed_until: null }, 'Reopened', { status: r.status, snoozed_until: r.snoozed_until }],
   handled: () => [{ status: 'handled', handled_at: now() }, 'Handled', { status: 'open', handled_at: null }],
   resolved: () => [{ resolved: true }, 'Marked resolved', { resolved: false }],
 };
 document.addEventListener('click', async e => {
   const a = e.target.closest('a.who');
   if (a) { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); return go(a.hash); }
-  const b = e.target.closest('[data-act],[data-go],[data-back],[data-more],[data-kind],[data-view]'); if (!b) return;
+  const b = e.target.closest('[data-act],[data-go],[data-back],[data-more],[data-kind],[data-tier],[data-view]'); if (!b) return;
   const d = b.dataset;
   if (d.back) return history.back();
   if (d.go) return go(d.go);
   if (d.view) return go('#' + d.view);
+  if (d.tier !== undefined) { tier = d.tier === tier ? '' : d.tier; more.pipe = 0; render(); $('main').querySelector(`[data-tier="${tier || d.tier || 'hot'}"]`)?.focus(); return; }
   if (d.kind) { kind = d.kind; return render(); }
-  if (d.more) { more[d.more] = d.more === 'calls' ? (more.calls || 50) + 50 : true; return render(); }
-  const [patch, text, back] = ACTS[d.act](d.t);
+  if (d.more) { more[d.more] = d.more === 'calls' ? (more.calls || 50) + 50 : d.more === 'pipe' ? (more.pipe || 25) + 25 : true; return render(); }
+  const [patch, text, back] = ACTS[d.act](d.t, D.feed.find(r => r.id === d.id));
   b.disabled = true;
   if (!await save(d.t, d.id, patch)) { b.disabled = false; if (b.type === 'checkbox') b.checked = false; return; }
   toast(text, async () => { if (await save(d.t, d.id, back)) refresh(); }); refresh();
