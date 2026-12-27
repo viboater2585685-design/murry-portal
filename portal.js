@@ -81,7 +81,7 @@ async function load() {
   if (loading) return; loading = true;
   try {
     const week = new Date(Date.now() - 7 * 864e5).toISOString();
-    const [contacts, calls, feed, followUps, tasks, inquiries, review, health, errors] = await Promise.all([
+    const [contacts, calls, feed, followUps, tasks, inquiries, review, health, errors, items] = await Promise.all([
       all(() => sb.from('contacts').select('*').order('id')),
       all(() => sb.from('calls').select('id,external_key,contact_name,started_at,duration_sec,summary').order('started_at', { ascending: false }).order('id')),
       all(() => sb.from('feed_events').select('*').order('occurred_at', { ascending: false }).order('id')),
@@ -91,11 +91,12 @@ async function load() {
       sb.from('review_items').select('id', { count: 'exact', head: true }).eq('active', true).is('decided_at', null).then(r => { if (r.error) throw r.error; return r.count; }),
       sb.from('device_health').select('*').eq('external_key', 'phone').maybeSingle().then(r => { if (r.error) throw r.error; return r.data; }),
       all(() => sb.from('app_errors').select('*').eq('resolved', false).gte('last_at', week).order('last_at', { ascending: false }).order('id')),
+      all(() => sb.from('items').select('*').eq('status', 'open').order('id')),
     ]);
     const hidden = hiddenNames(contacts), ok = (r, k) => !isHidden(hidden, r[k]);
     D = { contacts: contacts.filter(r => ok(r, 'name')), calls: calls.filter(r => ok(r, 'contact_name')), feed: feed.filter(r => ok(r, 'title')), followUps: followUps.filter(r => ok(r, 'contact_name')),
-      tasks: tasks.filter(r => ok(r, 'contact_name')), inquiries: inquiries.filter(r => ok(r, 'name')), review, health, errors, at: Date.now() };
-    D.files = buildFiles(D); D.find = finder(D.files, f => f.c); D.pipe = pipeline(D); D.todo = [...D.followUps.map(r => ({ table: 'follow_ups', r })), ...D.tasks.map(r => ({ table: 'tasks', r }))].sort(byDue);
+      tasks: tasks.filter(r => ok(r, 'contact_name')), inquiries: inquiries.filter(r => ok(r, 'name')), items, review, health, errors, at: Date.now() };
+    D.files = buildFiles(D); D.find = finder(D.files, f => f.c); D.pipe = pipeline(D); D.todo = [...D.followUps.map(r => ({ table: 'follow_ups', r })), ...D.tasks.map(r => ({ table: 'tasks', r })), ...D.items.map(r => ({ table: 'items', r }))].sort(byDue);
     $('bad').hidden = true;
     render(true);
   } catch (e) {
@@ -125,11 +126,13 @@ const boat = f => (f.c.boats || []).join(', ') || f.c.boat_interest || '';
 const last = f => f.last ? `${f.last.type === 'call' ? 'Call' : KIND[f.last.type] || 'Alert'} ${day(f.last.at)}` : 'No contact in Murry yet';
 const KIND = { call: 'Call', text: 'Text', whatsapp: 'WhatsApp', email: 'Email', bys: 'BYS email', contract: 'Contract', voicemail: 'Voicemail', web: 'Website', other: 'Alert' };
 
+const TODO = { follow_ups: 'Follow-up', tasks: 'Task', items: 'Item' };
 function todoRow({ table, r }, who) {
-  const b = dueBucket(r.due_at);
-  return `<div class="td"><input type="checkbox" aria-label="Done: ${esc(r.title)}" data-act="done" data-t="${table}" data-id="${r.id}"><span>${esc(r.title)}${who && r.contact_name ? `<br><small>${who1(r.contact_name)}</small>` : ''}</span>
+  const b = dueBucket(r.due_at), call = r.call_key && D.calls.find(c => c.external_key === r.call_key);
+  return `<div class="td"><input type="checkbox" aria-label="Done: ${esc(r.title)}" data-act="done" data-t="${table}" data-id="${r.id}"><span>${esc(r.title)}${who ? `<br><small>${TODO[table]}${r.contact_name ? ', ' + who1(r.contact_name) : ''}</small>` : ''}</span>
     <span class="when ${b}">${b === 'over' ? 'Overdue ' : ''}${b === 'today' ? 'Today' : r.due_at ? day(r.due_at) : esc(r.due_text)}</span>
-    ${r.notes ? `<details><summary>Notes</summary><div class="pre mut">${esc(r.notes)}</div></details>` : ''}</div>`;
+    <details><summary>Details</summary>${r.notes ? `<div class="pre mut">${esc(r.notes)}</div>` : ''}<small>${TODO[table]}${r.source === 'call' ? ' from a call' : ''}, added ${when(r.created_at)}</small>
+      ${call ? `<div class="from"><strong>Call ${when(call.started_at)}</strong>${callBody(call)}</div>` : ''}<div class="acts"><button class="sm sec" data-act="remove" data-t="${table}" data-id="${r.id}">Delete</button></div></details></div>`;
 }
 function clientCard(f) {
   const stale = f.group === 'active' && f.quiet !== null && f.quiet > 14;
@@ -137,8 +140,11 @@ function clientCard(f) {
     <small>${esc(boat(f) || 'No boat noted')}</small><small class="${stale ? 'quiet' : ''}">${esc(last(f))}${stale ? `, quiet ${f.quiet} days` : ''}</small></button>
     ${f.todo.length ? `<div class="todo">${f.todo.slice(0, 4).map(t => todoRow(t)).join('')}${f.todo.length > 4 ? `<small>and ${f.todo.length - 4} more in the file</small>` : ''}</div>` : ''}</article>`;
 }
+const reviewRow = c => `<div class="ev"><div class="k">${c.suggested_tag ? `<strong>${esc(tagLabel(c.suggested_tag))}</strong>suggested` : ''}</div><div><strong>${esc(c.name)}</strong> <small>${esc([c.phone && phone(c.phone), c.email, c.suggested_boat].filter(Boolean).join(' · '))}</small>
+  <div class="acts"><button class="sm" data-act="approve" data-t="contacts" data-id="${esc(c.id)}">Approve</button><button class="sm sec" data-act="exclude" data-t="contacts" data-id="${esc(c.id)}">Exclude</button></div></div></div>`;
 function board() {
-  return `<div class="cols">${GROUPS.map(([g, name]) => {
+  const pending = D.contacts.filter(c => c.review_status === 'pending');
+  return `${pending.length ? `<section class="panel waiting"><h2>Contacts to review</h2>${pending.map(reviewRow).join('')}</section>` : ''}<div class="cols">${GROUPS.map(([g, name]) => {
     const fs = D.files.filter(f => f.group === g).sort(boardOrder), n = more[g] ? fs.length : 12;
     const stale = g === 'active' ? fs.filter(f => f.quiet > 14).length : 0;
     return `<section class="col"><div class="colh"><h2>${name}</h2><span class="mut">${fs.length}</span><span>${stale ? stale + ' going quiet' : ''}</span></div>
@@ -170,6 +176,7 @@ function file() {
 }
 const phone = p => { const d = String(p).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : p; };
 const addForm = who => `<form class="add" id="add"><input name="title" aria-label="New to-do" placeholder="Add a to-do" required maxlength="500"><div class="two">${who === undefined ? '<input name="who" aria-label="Who it is for" placeholder="Who (optional)" maxlength="200">' : `<input type="hidden" name="who" value="${esc(who)}">`}<input name="due" type="date" aria-label="Due date"></div>
+  <select name="table" aria-label="Kind of to-do"><option value="tasks">Task</option><option value="follow_ups"${who === undefined ? '' : ' selected'}>Follow-up</option></select>
   ${who === undefined ? '<textarea name="notes" aria-label="Notes" rows="2" placeholder="Notes"></textarea>' : ''}<button class="sm" type="submit">Add</button></form>`;
 
 // The phone's Pipeline: what came in today and this week, by group, with the next to-dos beside it.
@@ -296,7 +303,10 @@ async function save(table, id, patch) {
 const refresh = async () => { while (loading) await new Promise(r => setTimeout(r, 50)); document.activeElement?.blur?.(); await load(); if (busy()) render(); };
 const now = () => new Date().toISOString(), stamp = t => t === 'follow_ups' || t === 'tasks' ? { updated_at: now() } : {};
 const ACTS = {
-  done: t => [{ status: 'done', ...(stamp(t).updated_at && { done_at: now() }), ...stamp(t) }, 'Done', { status: 'open', ...(stamp(t).updated_at && { done_at: null }), ...stamp(t) }],
+  remove: t => t === 'items' ? [{ status: 'dismissed' }, 'Deleted', { status: 'open' }] : [{ status: 'deleted', ...stamp(t) }, 'Deleted', { status: 'open', ...stamp(t) }],
+  approve: () => [{ review_status: 'approved', reviewed_at: now() }, 'Approved', { review_status: 'pending', reviewed_at: null }],
+  exclude: () => [{ review_status: 'excluded', reviewed_at: now() }, 'Excluded. Murry will stop capturing them and clear what it has.', { review_status: 'pending', reviewed_at: null }],
+  done: t => t === 'items' ? [{ status: 'done', completed_at: now() }, 'Done', { status: 'open', completed_at: null }] : [{ status: 'done', ...(stamp(t).updated_at && { done_at: now() }), ...stamp(t) }, 'Done', { status: 'open', ...(stamp(t).updated_at && { done_at: null }), ...stamp(t) }],
   snooze: () => [{ status: 'snoozed', snoozed_until: new Date(Date.now() + 864e5).toISOString() }, 'Snoozed until tomorrow', { status: 'open', snoozed_until: null }],
   reopen: (t, r) => [{ status: 'open', snoozed_until: null }, 'Reopened', { status: r.status, snoozed_until: r.snoozed_until }],
   handled: () => [{ status: 'handled', handled_at: now() }, 'Handled', { status: 'open', handled_at: null }],
@@ -328,7 +338,7 @@ document.addEventListener('submit', async e => {
   if (e.target.id !== 'add') return; e.preventDefault();
   const v = Object.fromEntries(new FormData(e.target)), title = v.title.trim(); if (!title) return;
   const due = v.due ? new Date(v.due + 'T08:00') : null, btn = e.target.querySelector('button'); btn.disabled = true;
-  const { error } = await sb.from('tasks').insert({ external_key: 'portal:' + crypto.randomUUID(), title, contact_name: (v.who || '').trim(), notes: (v.notes || '').trim(), source: 'portal',
+  const { error } = await sb.from(v.table === 'follow_ups' ? 'follow_ups' : 'tasks').insert({ external_key: 'portal:' + crypto.randomUUID(), title, contact_name: (v.who || '').trim(), notes: (v.notes || '').trim(), source: 'portal',
     due_at: due ? due.toISOString() : null, due_text: due ? due.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '') : '' });
   if (error) { btn.disabled = false; toast('Not added: ' + error.message); return; }
   toast('Added. It reaches your phone at its next sync.'); refresh();
