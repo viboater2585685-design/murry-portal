@@ -38,6 +38,7 @@ nav{display:flex;flex-wrap:wrap;gap:4px}nav a{padding:9px 14px;border-radius:8px
   <h1>Lead review</h1>
   <div class="tabs" id="tabs"></div>
   <select id="kind"><option value="">All kinds</option></select>
+  <select id="who"><option value="">Assigned to anyone</option></select>
   <select id="state"><option value="open">Undecided</option><option value="decided">Decided</option><option value="all">All</option></select>
   <label class="ck"><input type="checkbox" id="nameless"> Numbers with no name</label>
   <input type="search" id="q" placeholder="Search name, phone, email, boat">
@@ -55,6 +56,9 @@ const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publisha
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COWORKERS = ['Josh Lowe','Maisy Messmer','Matt Ouilette','Brian Johnson','Dean Ouilette','Nick Ouilette'];
+// Who a BoatWizard lead can be assigned to. Everett takes Brian Johnson's leads (he left; Jason 2026-12-27).
+const BW_OWNERS = [...COWORKERS.filter(c => c !== 'Brian Johnson'), 'Everett', 'Someone else'];
+const bwOwnerFor = rep => rep === 'Brian Johnson' ? 'Everett' : BW_OWNERS.includes(rep) ? rep : null;
 const TAGS = [['lead','Lead'],['client','Client'],['owner','Owner'],['hot','Hot'],['prospect','Prospect'],['past_client','Past client'],['past_owner','Past owner'],
   ['staff','BYS staff'],['broker','Broker'],['vendor','Vendor'],['surveyor','Surveyor'],['personal','Personal']];
 const SECTIONS = [['all','All'],['check','Contact check'],['bw','BoatWizard'],['murry','New in Murry']];
@@ -65,7 +69,7 @@ const nameless = r => !r.name || /^[\s+()\d.-]{7,}$/.test(r.name);
 const digits = s => (s || '').replace(/\D/g, '');
 
 function options(r) {
-  if (r.section === 'bw') return [['','-- choose --'],['approve','Approve: my lead'],['skip','Skip'],['never','Never (not mine)']];
+  if (r.section === 'bw') return [['','-- choose --'],['approve','Approve: my lead'],['coworker',"Coworker's lead"],['skip','Skip'],['never','Never (not mine)']];
   if (r.section === 'murry') return [['','-- choose --'],['approve','Approve'],['exclude','Exclude from Murry']];
   const o = [['','-- choose --'],['mine','My client'],['coworker',"Coworker's client"]];
   if (r.fix_label) o.push(['fix', 'Fix: ' + r.fix_label]);
@@ -74,6 +78,12 @@ function options(r) {
   return o;
 }
 const sel = (opts, v, attrs) => `<select ${attrs}>${opts.map(([k, t]) => `<option value="${esc(k)}"${k === (v || '') ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+
+// The phone has no "coworker" action for BoatWizard rows: a coworker's lead is saved as skip (or never)
+// plus the coworker's name, which also clears it from the phone's list.
+const shownDecision = r => r.section === 'bw' && r.coworker ? 'coworker' : r.decision;
+// Whose lead it is, once decided. Drives the "Assigned to" filter.
+const assignee = r => r.coworker || (r.section === 'bw' && r.decision === 'approve' ? 'Me' : '');
 
 function status(r) {
   if (!r.decided_at) return '';
@@ -87,7 +97,7 @@ function rowHtml(r) {
     .filter(Boolean).join(' · ');
   const extra = r.section === 'murry' ? sel([['', `Tag: ${r.sugg_tag ? 'suggested ' + r.sugg_tag : 'Lead'}`], ...TAGS], r.new_tag, `data-f="new_tag" data-id="${r.id}"`)
     + (r.sugg_boat ? `<div class="det">Boat: ${esc(r.sugg_boat)}</div>` : '')
-    : r.decision === 'coworker' ? sel([['','Which coworker?'], ...COWORKERS.map(c => [c, c])], r.coworker, `data-f="coworker" data-id="${r.id}"`) : '';
+    : shownDecision(r) === 'coworker' ? sel([['','Which coworker?'], ...(r.section === 'bw' ? BW_OWNERS : COWORKERS).map(c => [c, c])], r.coworker, `data-f="coworker" data-id="${r.id}"`) : '';
   const cls = r.applied_at ? 'ok done' : r.decided_at ? 'wait' : '';
   return `<tr class="${cls}" data-row="${r.id}">
     <td class="kind"><span class="k k${Math.min(4, Math.max(0, r.kind_order + 1))}">${esc(r.kind)}</span></td>
@@ -96,17 +106,17 @@ function rowHtml(r) {
     <td>${r.email ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : ''}</td>
     <td class="det">${det}${r.message ? `<details><summary>Message</summary><div class="msgtxt">${esc(r.message)}</div></details>` : ''}</td>
     <td style="white-space:nowrap;color:var(--mut)">${esc(r.day)}</td>
-    <td class="dec">${sel(options(r), r.decision, `data-f="decision" data-id="${r.id}"`)}${extra}</td>
+    <td class="dec">${sel(options(r), shownDecision(r), `data-f="decision" data-id="${r.id}"`)}${extra}</td>
     <td class="st">${status(r)}</td></tr>`;
 }
 
 function render() {
-  const q = $('q').value.trim().toLowerCase(), qd = digits(q), kind = $('kind').value, st = $('state').value, nl = $('nameless').checked;
+  const q = $('q').value.trim().toLowerCase(), qd = digits(q), kind = $('kind').value, who = $('who').value, st = $('state').value, nl = $('nameless').checked;
   const inTab = rows.filter(r => tab === 'all' || r.section === tab);
-  const shown = inTab.filter(r => (!kind || r.kind === kind)
+  const shown = inTab.filter(r => (!kind || r.kind === kind) && (!who || assignee(r) === who)
     && (st === 'all' || (st === 'open' ? !r.decided_at : !!r.decided_at))
     && (!nl || nameless(r))
-    && (!q || [r.name, r.new_name, r.email, r.listing, r.rep_name, r.detail].some(v => (v || '').toLowerCase().includes(q)) || (qd.length >= 3 && digits(r.phone).includes(qd))));
+    && (!q || [r.name, r.new_name, r.email, r.listing, r.rep_name, r.coworker, r.detail].some(v => (v || '').toLowerCase().includes(q)) || (qd.length >= 3 && digits(r.phone).includes(qd))));
   shown.sort((a, b) => { const x = a[sortKey] ?? '', y = b[sortKey] ?? '';
     return (x > y ? 1 : x < y ? -1 : (a.name || '').localeCompare(b.name || '')) * sortDir; });
   $('rows').innerHTML = shown.map(rowHtml).join('') || '<tr><td colspan="8" style="color:var(--mut);padding:2rem">Nothing here.</td></tr>';
@@ -115,6 +125,8 @@ function render() {
   $('tabs').innerHTML = SECTIONS.map(([k, t]) => `<button class="tab${tab === k ? ' on' : ''}" data-tab="${k}">${t}<b>${rows.filter(r => (k === 'all' || r.section === k) && !r.decided_at).length}</b></button>`).join('');
   const kinds = [...new Set(inTab.map(r => r.kind))].sort();
   $('kind').innerHTML = '<option value="">All kinds</option>' + kinds.map(k => `<option${k === kind ? ' selected' : ''}>${esc(k)}</option>`).join('');
+  const names = [...new Set([...inTab.map(assignee).filter(Boolean), ...(who ? [who] : [])])].sort();
+  $('who').innerHTML = '<option value="">Assigned to anyone</option>' + names.map(n => `<option value="${esc(n)}"${n === who ? ' selected' : ''}>${esc(n)}</option>`).join('');
 }
 
 async function load() {
@@ -129,9 +141,11 @@ async function load() {
 // Every change saves at once; the phone applies it within about a minute.
 async function save(id, field, value) {
   const r = rows.find(x => x.id === id); if (!r) return;
+  const bwCoworker = r.section === 'bw' && field === 'decision' && value === 'coworker';
+  if (bwCoworker) value = 'skip';
   r[field] = value || null;
   const patch = { [field]: value || null, decided_at: new Date().toISOString(), applied_at: null, apply_result: null };
-  if (field === 'decision' && value !== 'coworker') patch.coworker = null;
+  if (field === 'decision' && value !== 'coworker') patch.coworker = bwCoworker ? bwOwnerFor(r.rep_name) || 'Someone else' : null;
   if (!r.decision && !r.new_name && !r.new_tag) { patch.decided_at = null; }
   Object.assign(r, patch);
   const { error } = await sb.from('review_items').update(patch).eq('id', id);
@@ -147,7 +161,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.ma
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; render(); return; }
   const h = e.target.closest('th[data-s]'); if (h) { const k = h.dataset.s; sortDir = sortKey === k ? -sortDir : 1; sortKey = k; render(); } });
-['q','kind','state','nameless'].forEach(id => $(id).addEventListener('input', render));
+['q','kind','who','state','nameless'].forEach(id => $(id).addEventListener('input', render));
 
 // 'local' only: the default signs out every device, the phone included.
 $('out').onclick = async () => { await sb.auth.signOut({ scope: 'local' }); location.href = '/'; };
