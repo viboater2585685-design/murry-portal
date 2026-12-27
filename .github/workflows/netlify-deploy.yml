@@ -21,7 +21,7 @@ jobs:
       - name: Stage site files
         run: |
           mkdir _site
-          rsync -a --exclude .git --exclude .github --exclude CNAME --exclude _site ./ _site/
+          rsync -a --exclude .git --exclude .github --exclude CNAME --exclude test --exclude _site ./ _site/
       - name: Deploy
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
