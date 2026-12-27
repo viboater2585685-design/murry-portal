@@ -1,220 +1,28 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Murry</title>
-<style>
-:root{color-scheme:dark;--bg:#0b1220;--panel:rgba(255,255,255,.04);--line:rgba(255,255,255,.08);--fg:#e8eef4;--mut:#8a9aab;--acc:#3b82c4;
---hot:#ff6f61;--new:#4c9aff;--client:#3ecf8e;--follow:#f5b942;--alert:#9aa5b1}
-.thread{display:flex;flex-direction:column;gap:.45rem;margin:.5rem 0}.bub{max-width:78%;padding:.45rem .75rem;border-radius:14px;white-space:pre-wrap}
-.bub small{display:block;font-size:.7rem;opacity:.7;margin-top:.15rem}.me{align-self:flex-end;background:#2f6fed;color:#fff;border-bottom-right-radius:4px}
-.them{align-self:flex-start;background:rgba(255,255,255,.08);border-bottom-left-radius:4px}.them b{display:block;font-size:.72rem;color:var(--acc)}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(1200px 600px at 20% -10%,#17305a 0,transparent 60%),var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
-.gate{min-height:100vh;display:grid;place-items:center}.card{width:min(360px,90vw);text-align:center}
-h1{font-weight:600;letter-spacing:.02em;margin:0 0 .25rem}h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.12em;color:var(--mut);margin:0 0 .75rem}
-p{color:var(--mut);margin:.25rem 0 1.25rem}
-button{padding:.75rem 1rem;border:0;border-radius:10px;background:var(--acc);color:#fff;font-size:.95rem;cursor:pointer}
-.card button{width:100%}button.sec{background:transparent;color:var(--mut);border:1px solid var(--line)}button.sm{padding:.3rem .6rem;font-size:.8rem;border-radius:7px}
-input{width:100%;padding:.7rem;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);margin-bottom:.75rem;font-size:1rem}
-#msg{min-height:1.5em;color:var(--hot);margin-top:1rem}
-header{display:flex;justify-content:space-between;align-items:center;padding:1rem 1.5rem;border-bottom:1px solid var(--line)}
-main{display:grid;gap:1rem;padding:1.5rem;grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
-section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:1rem 1.1rem;backdrop-filter:blur(8px)}
-.row{padding:.6rem 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
-.row strong{display:block}.row small{color:var(--mut)}.acts{display:flex;gap:.4rem;margin-top:.4rem;flex-wrap:wrap}
-.empty{color:var(--mut)}.tag{display:inline-block;font-size:.72rem;padding:.05rem .45rem;border-radius:99px;border:1px solid currentColor;margin-right:.3rem}
-.t-hot{color:var(--hot)}.t-new{color:var(--new)}.t-client{color:var(--client)}.t-follow{color:var(--follow)}.t-alert{color:var(--alert)}
-[hidden]{display:none!important}
-.pill{display:inline-block;padding:.15rem .6rem;border-radius:99px;font-size:.8rem;font-weight:600}.ok{background:rgba(62,207,142,.15);color:var(--client)}
-.bad{background:rgba(255,111,97,.15);color:var(--hot)}.warn{background:rgba(245,185,66,.15);color:var(--follow)}.chk{color:var(--mut);font-size:.82rem}
-details summary{cursor:pointer;list-style:none}details summary::-webkit-details-marker{display:none}
-.due{color:var(--follow);font-weight:600}.over{color:var(--hot);font-weight:600}
-#fuForm{display:grid;gap:.4rem;margin-bottom:.6rem}#fuForm input,#fuForm textarea{margin:0;font-size:.9rem;padding:.5rem;width:100%;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);font-family:inherit}
-#fuForm .two{display:grid;grid-template-columns:1fr 1fr;gap:.4rem}
-</style></head><body>
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg" type="image/svg+xml"><meta name="theme-color" content="#0b1220">
+<link rel="stylesheet" href="/portal.css"></head><body>
 
 <div class="gate" id="gate"><div class="card">
   <h1>Murry</h1>
-  <div id="v-login"><p>Sign in with your passkey.</p><button id="go">Sign in</button>
-    <button class="sec" id="toSetup" style="margin-top:.75rem">Set up a passkey on this device</button></div>
-  <div id="v-setup" hidden><p>First time on this device: we email a one-time link to the owner address, then you create a passkey.</p>
+  <div id="v-login"><p>Sign in with your passkey. On a new computer, choose your phone when the browser asks and scan the code.</p><button id="go">Sign in</button>
+    <button class="sec" id="toSetup" style="margin-top:.75rem">Email me a link instead</button></div>
+  <div id="v-setup" hidden><p>We email a one-time link to the owner address. Open it in this browser, then create a passkey for this computer.</p>
     <input id="email" type="email" placeholder="Your email" autocomplete="email" value="jason@bellinghamyachts.com"><button id="sendLink">Email me a link</button></div>
   <div id="v-phone" hidden><p>Signed in. Tap below to hand this sign-in to the Murry app on this phone.</p><button id="toPhone">Open Murry</button></div>
-  <div id="v-register" hidden><p>You're signed in. Create a passkey so next time it's one tap.</p><button id="reg">Create passkey</button><button class="sec" id="skipReg" style="margin-top:.75rem" hidden>Skip, just open Murry</button></div>
-  <div id="msg"></div>
+  <div id="v-register" hidden><p>You're signed in. Create a passkey so next time it's one tap.</p><button id="reg">Create passkey</button><button class="sec" id="skipReg" style="margin-top:.75rem">Not now, open Murry</button></div>
+  <div id="msg" role="alert"></div>
 </div></div>
 
 <div id="app" hidden>
-  <header><h1>Murry</h1><div><small id="who" style="color:var(--mut);margin-right:1rem"></small><button class="sec sm" id="out">Sign out</button></div></header>
-  <main>
-    <section><h2>Murry health</h2><div id="health"></div><div id="errs"></div></section>
-    <section><h2>Website inquiries</h2><div id="inq"></div></section>
-    <section><h2>Follow-ups</h2>
-      <form id="fuForm"><input id="fuTitle" placeholder="New follow-up: what" required>
-        <div class="two"><input id="fuWho" placeholder="Who"><input id="fuDue" type="date"></div>
-        <textarea id="fuNotes" rows="2" placeholder="Notes"></textarea><button class="sm" type="submit">Add follow-up</button></form>
-      <div id="fu"></div></section>
-    <section><h2>Tasks</h2>
-      <form id="tkForm"><input id="tkTitle" placeholder="New task" required>
-        <div class="two"><input id="tkWho" placeholder="Related person (optional)"><input id="tkDue" type="date"></div>
-        <textarea id="tkNotes" rows="2" placeholder="Notes"></textarea><button class="sm" type="submit">Add task</button></form>
-      <div id="tk"></div></section>
-    <section><h2>Open items</h2><div id="items"></div></section>
-    <section><h2>Contacts to review</h2><p style="margin:.2rem 0 .8rem"><a href="/review.html" style="color:#9cc4ff">Open the big-screen lead review →</a></p><div id="review"></div></section>
-    <section><h2>Recent feed</h2><div id="feed"></div></section>
-  </main>
+<header>
+  <h1>Murry</h1>
+  <nav aria-label="Sections"><button data-view="clients">Clients</button><button data-view="alerts">Alerts<b id="nAlerts"></b></button><button data-view="todo">To do<b id="nTodo"></b></button><button data-view="calls">Calls</button><a href="/review.html">Lead review<b id="nReview"></b></a></nav>
+  <div class="right"><button id="health" class="pill" data-view="health">Phone</button><small id="fresh"></small><button class="sec sm" id="out">Sign out</button></div>
+</header>
+<div id="bad" class="banner" role="alert" hidden></div>
+<form id="ask" role="search"><label for="q">Search</label><input id="q" type="search" autocomplete="off" placeholder="A client, boat, phone number, or words from a call"><button id="talk" type="button" hidden>Talk</button></form>
+<main id="main" tabindex="-1"><p class="empty">Loading…</p></main>
 </div>
-
-<script type="module">
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.105.0';
-const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
-  { auth: { experimental: { passkey: true }, detectSessionInUrl: true, persistSession: true } });
-const $ = id => document.getElementById(id);
-const msg = t => $('msg').textContent = t || '';
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const when = t => t ? new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
-const TIER = { 'hot':'t-hot', 'new lead':'t-new', 'client':'t-client', 'follow-up':'t-follow', 'owner':'t-client' };
-const show = v => ['v-login','v-setup','v-register','v-phone'].forEach(x => $(x).hidden = x !== v);
-const store = { get: k => { try { return localStorage.getItem(k) } catch (e) { return null } },
-  set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch (e) {} } };
-if (new URLSearchParams(location.search).has('phone')) store.set('murry_connect_phone', String(Date.now()));
-if (location.hash === '#connect-phone') { store.set('murry_connect_phone', String(Date.now())); history.replaceState(null, '', location.pathname); }
-const wantsPhone = () => { const t = Number(store.get('murry_connect_phone') || 0); return t && Date.now() - t < 30 * 60 * 1000; };
-$('toPhone').onclick = async () => { msg();
-  // Fresh session for the phone, then forget it here so the two never share a refresh token.
-  const { data, error } = await sb.auth.refreshSession();
-  if (error || !data.session) { msg('Could not get a session. Sign in again.'); return; }
-  const rt = data.session.refresh_token;
-  store.set('murry_connect_phone', null);
-  sb.auth.stopAutoRefresh(); localStorage.removeItem('sb-uaqkbkzxefmiqxolkhwn-auth-token'); // forget it here WITHOUT revoking it: signOut revokes the token the phone needs
-  location.href = 'murry://auth?rt=' + encodeURIComponent(rt);
-  setTimeout(() => { show('v-login'); msg('If Murry did not open, make sure the latest Murry is installed, then try Connect again.'); }, 2500);
-};
-
-$('toSetup').onclick = () => show('v-setup');
-$('skipReg').onclick = () => show('v-phone');
-$('go').onclick = async () => { msg(); const { error } = await sb.auth.signInWithPasskey();
-  if (!error) return boot();
-  // Old passkeys from the previous Murry portal (user "murry-jason") can't sign in here.
-  show('v-setup');
-  msg('That passkey is from the old Murry portal and no longer works. Tap "Email me a link" to sign in, then create a new passkey. You can delete the old murry.jasonfrankle.com passkey in Google Password Manager.'); };
-$('sendLink').onclick = async () => { msg();
-  const { error } = await sb.auth.signInWithOtp({ email: $('email').value.trim(),
-    options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname + '?setup=1' + (wantsPhone() ? '&phone=1' : '') } });
-  msg(error ? ('Could not send the link: ' + (error.message || 'not allowed')) : 'Check your email on this device and tap the link.'); };
-$('reg').onclick = async () => { msg(); const { error } = await sb.auth.registerPasskey();
-  if (error) msg(error.message || 'Could not create the passkey.'); else { history.replaceState(null, '', location.pathname); boot(); } };
-$('out').onclick = async () => { await sb.auth.signOut(); location.reload(); };
-
-async function boot() {
-  const { data: { session } } = await sb.auth.getSession();
-  if (!session) { $('gate').hidden = false; $('app').hidden = true; show('v-login'); return; }
-  const { data: owner } = await sb.rpc('is_owner');
-  if (owner !== true) { await sb.auth.signOut(); $('gate').hidden = false; show('v-login'); msg('This account is not allowed.'); return; }
-  const { data: keys } = await sb.auth.passkey.list();
-  // No passkey yet: create one first (also on the phone-connect path), then hand off to Murry.
-  if (!keys?.length) { $('gate').hidden = false; $('app').hidden = true; show('v-register'); $('skipReg').hidden = !wantsPhone(); return; }
-  if (wantsPhone()) { $('gate').hidden = false; $('app').hidden = true; show('v-phone'); return; }
-  if (new URLSearchParams(location.search).has('setup')) { $('gate').hidden = false; $('app').hidden = true; show('v-register'); return; }
-  $('gate').hidden = true; $('app').hidden = false; $('who').textContent = session.user.email;
-  load();
-}
-
-async function load() {
-  loadHealth();
-  const [inq, items, review, feed, fu, tk] = await Promise.all([
-    sb.from('inquiries').select('*').eq('status', 'open').order('created_at', { ascending: false }).limit(50),
-    sb.from('items').select('*').eq('status', 'open').order('due_at', { ascending: true, nullsFirst: false }).limit(100),
-    sb.from('contacts').select('*').eq('review_status', 'pending').order('created_at', { ascending: false }).limit(100),
-    sb.from('feed_events').select('*').order('occurred_at', { ascending: false }).limit(50),
-    sb.from('follow_ups').select('*').eq('status', 'open').order('due_at', { ascending: true, nullsFirst: false }).limit(200),
-    sb.from('tasks').select('*').eq('status', 'open').order('due_at', { ascending: true, nullsFirst: false }).limit(300),
-  ]);
-  const now = new Date().toISOString();
-  list('fu', fu.data, r => `<details><summary><strong>${esc(r.title)}</strong><small>${esc(r.contact_name || 'No contact')}`
-    + `${r.due_text ? ` · <span class="${r.due_at && r.due_at < now ? 'over' : 'due'}">${r.due_at && r.due_at < now ? 'Overdue, ' : 'Due '}${esc(r.due_text)}</span>` : ''}`
-    + ` · ${r.source === 'call' ? 'from call ' : 'added '}${when(r.created_at)}</small></summary>`
-    + `${r.notes ? `<div>${esc(r.notes)}</div>` : ''}<div id="call-${r.id}" data-call="${esc(r.call_key || '')}"></div></details>`
-    + `<div class="acts"><button class="sm" data-t="follow_ups" data-id="${r.id}" data-set='{"status":"done","done_at":"now","updated_at":"now"}'>Done</button>`
-    + `<button class="sm sec" data-t="follow_ups" data-id="${r.id}" data-set='{"status":"deleted","updated_at":"now"}'>Delete</button></div>`, 'No open follow-ups.');
-  list('tk', tk.data, r => `<details><summary><strong>${esc(r.title)}</strong><small>${r.contact_name ? esc(r.contact_name) + ' · ' : ''}`
-    + `${r.due_text ? `<span class="${r.due_at && r.due_at < now ? 'over' : 'due'}">${r.due_at && r.due_at < now ? 'Overdue, ' : 'Due '}${esc(r.due_text)}</span> · ` : ''}`
-    + `added ${when(r.created_at)}</small></summary>${r.notes ? `<div style="white-space:pre-wrap">${esc(r.notes)}</div>` : ''}</details>`
-    + `<div class="acts"><button class="sm" data-t="tasks" data-id="${r.id}" data-set='{"status":"done","done_at":"now","updated_at":"now"}'>Done</button>`
-    + `<button class="sm sec" data-t="tasks" data-id="${r.id}" data-set='{"status":"deleted","updated_at":"now"}'>Delete</button></div>`, 'No open tasks.');
-  // A call as a chat thread: Jason on the right, the other person on the left.
-  const mmss = ms => { const t = Math.floor((ms || 0) / 1000); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
-  const thread = turns => '<div class="thread">' + turns.map(t => t.me
-    ? `<div class="bub me">${esc(t.text)}<small>${mmss(t.start_ms)}</small></div>`
-    : `<div class="bub them"><b>${esc(t.name)}</b>${esc(t.text)}<small>${mmss(t.start_ms)}</small></div>`).join('') + '</div>';
-  // Show the call summary and transcript under follow-ups that came from a call.
-  const keys = [...new Set((fu.data || []).map(r => r.call_key).filter(Boolean))];
-  if (keys.length) { const { data: calls } = await sb.from('calls').select('external_key,summary,transcript,turns,started_at').in('external_key', keys);
-    const byKey = Object.fromEntries((calls || []).map(c => [c.external_key, c]));
-    document.querySelectorAll('[data-call]').forEach(el => { const c = byKey[el.dataset.call]; if (!c) return;
-      el.innerHTML = `<p style="margin:.4rem 0"><strong>Call ${when(c.started_at)}</strong>${esc(c.summary)}</p>`
-        + (Array.isArray(c.turns) && c.turns.length ? `<details><summary><small>Read full conversation</small></summary>${thread(c.turns)}</details>`
-        : c.transcript ? `<details><summary><small>Read full transcript</small></summary><div style="white-space:pre-wrap;color:var(--mut)">${esc(c.transcript)}</div></details>` : ''); }); }
-  list('inq', inq.data, r => `<strong>${esc(r.name)}</strong><small>${when(r.created_at)} · ${esc([r.phone, r.email].filter(Boolean).join(' · '))}</small>
-    <div><em>${esc(r.boat || 'General inquiry')}</em></div><div>${esc(r.message)}</div>
-    <div class="acts"><button class="sm" data-t="inquiries" data-id="${r.id}" data-set='{"status":"handled","handled_at":"now"}'>Handled</button></div>`, 'No open website inquiries.');
-  list('items', items.data, r => `<strong>${esc(r.title)}</strong><small>${esc(r.kind)}${r.due_at ? ' · due ' + when(r.due_at) : ''}</small>
-    <div class="acts"><button class="sm" data-t="items" data-id="${r.id}" data-set='{"status":"done","completed_at":"now"}'>Done</button></div>`, 'Nothing open.');
-  list('review', review.data, r => `<strong>${esc(r.name)}</strong><small>${esc([r.phone, r.email].filter(Boolean).join(' · '))}</small>
-    <div>${r.suggested_tag ? `<span class="tag ${TIER[r.suggested_tag.toLowerCase()] || 't-alert'}">${esc(r.suggested_tag)}</span>` : ''}${esc(r.suggested_boat || '')}</div>
-    <div class="acts"><button class="sm" data-t="contacts" data-id="${r.id}" data-set='{"review_status":"approved","reviewed_at":"now"}'>Approve</button>
-    <button class="sm sec" data-t="contacts" data-id="${r.id}" data-set='{"review_status":"excluded","reviewed_at":"now"}'>Exclude</button></div>`, 'No contacts waiting.');
-  list('feed', feed.data, r => `<strong>${esc(r.title)}</strong><small>${esc(r.kind)} · ${when(r.occurred_at)}</small><div>${esc((r.body || '').slice(0, 280))}</div>`, 'Feed sync from the phone is not connected yet.');
-}
-// Murry's hourly health check (public.device_health) and its automatic error log (public.app_errors).
-async function loadHealth() {
-  const since = new Date(Date.now() - 7 * 864e5).toISOString();
-  const [h, er] = await Promise.all([
-    sb.from('device_health').select('*').eq('external_key', 'phone').maybeSingle(),
-    sb.from('app_errors').select('*').eq('resolved', false).gte('last_at', since).order('last_at', { ascending: false }).limit(40),
-  ]);
-  const d = h.data;
-  if (!d) { $('health').innerHTML = '<p class="empty">No check-in from the phone yet.</p>'; }
-  else {
-    const age = (Date.now() - new Date(d.updated_at)) / 36e5, c = d.checks || {};
-    const pill = age > 3 ? `<span class="pill warn">No check-in for ${Math.floor(age)} h</span>`
-      : d.ok ? '<span class="pill ok">All good</span>' : `<span class="pill bad">${d.problems.length} problem${d.problems.length > 1 ? 's' : ''}</span>`;
-    const yes = (v, t) => `${v ? '✓' : '✗'} ${t}`;
-    $('health').innerHTML = `<div>${pill} <small>${esc(d.app_version)} · checked ${when(d.updated_at)}</small></div>`
-      + (d.problems?.length ? `<ul>${d.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : '')
-      + `<div class="chk">${[yes(c.service_running, 'Service'), yes(c.wake_running, 'Hey Murray'), yes(c.cloud_signed_in, 'Cloud'),
-          yes(c.exact_alarms, 'Alarms (' + (c.alarms_pending ?? 0) + ' set)'), yes(c.notification_listener, 'Message reader'),
-          yes(!(c.missing_permissions || []).length, 'Permissions')].join(' · ')}</div>`
-      + (c.crm_note ? `<div class="chk">CRM: ${esc(c.crm_note)}</div>` : '');
-  }
-  const rows = er.data || [];
-  const fixed = rows.filter(r => r.fixed_by_murry), broken = rows.filter(r => !r.fixed_by_murry);
-  $('errs').innerHTML = `<p class="chk" style="margin:.8rem 0 .2rem">Errors, last 7 days: ${broken.length} open · ${fixed.length} fixed by Murry</p>`
-    + broken.map(r => `<div class="row"><details><summary><strong>${esc(r.area)}</strong><small>${esc(r.message)} · ×${r.count} · ${when(r.last_at)} · ${esc(r.app_version)}</small></summary>`
-      + `<div style="white-space:pre-wrap;font-size:.75rem;color:var(--mut)">${esc(r.detail || '')}</div></details>`
-      + `<div class="acts"><button class="sm sec" data-t="app_errors" data-id="${r.id}" data-set='{"resolved":true}'>Resolved</button></div></div>`).join('')
-    + (fixed.length ? `<details><summary><small>What Murry fixed by itself</small></summary>${fixed.map(r =>
-      `<div class="chk">${esc(r.message)} · ×${r.count} · ${when(r.last_at)}</div>`).join('')}</details>` : '');
-}
-function list(id, rows, tpl, empty) { $(id).innerHTML = rows?.length ? rows.map(r => `<div class="row">${tpl(r)}</div>`).join('') : `<p class="empty">${empty}</p>`; }
-$('fuForm').onsubmit = async e => { e.preventDefault();
-  const d = $('fuDue').value, title = $('fuTitle').value.trim(); if (!title) return;
-  const due = d ? new Date(d + 'T08:00') : null;
-  const { error } = await sb.from('follow_ups').insert({ external_key: 'portal:' + Date.now(), title, contact_name: $('fuWho').value.trim(),
-    notes: $('fuNotes').value.trim(), source: 'portal', due_at: due ? due.toISOString() : null,
-    due_text: due ? due.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '') : '' });
-  if (error) { alert(error.message); return; }
-  e.target.reset(); load(); };
-$('tkForm').onsubmit = async e => { e.preventDefault();
-  const d = $('tkDue').value, title = $('tkTitle').value.trim(); if (!title) return;
-  const due = d ? new Date(d + 'T08:00') : null;
-  const { error } = await sb.from('tasks').insert({ external_key: 'portal:' + Date.now(), title, contact_name: $('tkWho').value.trim(),
-    notes: $('tkNotes').value.trim(), source: 'portal', due_at: due ? due.toISOString() : null,
-    due_text: due ? due.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '') : '' });
-  if (error) { alert(error.message); return; }
-  e.target.reset(); load(); };
-document.addEventListener('click', async e => {
-  const b = e.target.closest('button[data-t]'); if (!b) return;
-  const set = JSON.parse(b.dataset.set); for (const k in set) if (set[k] === 'now') set[k] = new Date().toISOString();
-  b.disabled = true; const { error } = await sb.from(b.dataset.t).update(set).eq('id', b.dataset.id);
-  if (error) { b.disabled = false; alert(error.message); } else load();
-});
-boot();
-</script></body></html>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/portal.js"></script></body></html>

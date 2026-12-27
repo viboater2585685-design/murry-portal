@@ -1,0 +1,313 @@
+import { createClient } from '/vendor/supabase-2.105.0.js';
+import { GROUPS, TAGS, tagLabel, buildFiles, boardOrder, byDue, hiddenNames, isHidden, dueBucket, matches, norm } from '/board.js';
+const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
+  { auth: { experimental: { passkey: true }, detectSessionInUrl: true, persistSession: true } });
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const when = t => t ? new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+const day = t => { const d = new Date(t); return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }); };
+
+// ---------- sign-in ----------
+const msg = t => $('msg').textContent = t || '';
+const show = v => { $('gate').hidden = false; $('app').hidden = true; ['v-login','v-setup','v-register','v-phone'].forEach(x => $(x).hidden = x !== v); };
+const store = { get: k => { try { return localStorage.getItem(k) } catch (e) { return null } },
+  set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch (e) {} } };
+if (new URLSearchParams(location.search).has('phone')) store.set('murry_connect_phone', String(Date.now()));
+if (location.hash === '#connect-phone') { store.set('murry_connect_phone', String(Date.now())); history.replaceState(null, '', location.pathname); }
+const wantsPhone = () => { const t = Number(store.get('murry_connect_phone') || 0); return t && Date.now() - t < 30 * 60 * 1000; };
+// Always 'local': the default signs out every device, which would cut the phone off from Murry cloud.
+const signOutHere = () => sb.auth.signOut({ scope: 'local' });
+
+$('toPhone').onclick = async () => { msg();
+  // Fresh session for the phone, then forget it here so the two never share a refresh token.
+  const { data, error } = await sb.auth.refreshSession();
+  if (error || !data.session) { msg('Could not get a session. Sign in again.'); return; }
+  const rt = data.session.refresh_token;
+  store.set('murry_connect_phone', null);
+  sb.auth.stopAutoRefresh(); localStorage.removeItem('sb-uaqkbkzxefmiqxolkhwn-auth-token'); // forget it here WITHOUT revoking it: signOut revokes the token the phone needs
+  location.href = 'murry://auth?rt=' + encodeURIComponent(rt);
+  setTimeout(() => { show('v-login'); msg('If Murry did not open, make sure the latest Murry is installed, then try Connect again.'); }, 2500);
+};
+$('toSetup').onclick = () => { msg(); show('v-setup'); };
+$('skipReg').onclick = () => { history.replaceState(null, '', location.pathname); wantsPhone() ? show('v-phone') : open(); };
+$('go').onclick = async () => { msg(); let error;
+  try { ({ error } = await sb.auth.signInWithPasskey()); } catch (e) { error = e; }
+  if (!error) return boot();
+  show('v-setup');
+  msg('The passkey sign-in did not finish. Get a link by email instead, or reload to try the passkey again. If it offered an old Murry passkey, that one no longer works.'); };
+$('sendLink').onclick = async () => { msg();
+  const { error } = await sb.auth.signInWithOtp({ email: $('email').value.trim(),
+    options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname + '?setup=1' + (wantsPhone() ? '&phone=1' : '') } });
+  msg(error ? ('Could not send the link: ' + (error.message || 'not allowed')) : 'Check your email on this device and open the link in this browser.'); };
+$('reg').onclick = async () => { msg(); let error;
+  try { ({ error } = await sb.auth.registerPasskey()); } catch (e) { error = e; }
+  if (error) msg((error.message || 'Could not create the passkey.') + ' You can choose Not now and carry on.');
+  else { history.replaceState(null, '', location.pathname); boot(); } };
+$('out').onclick = async () => { await signOutHere(); location.reload(); };
+
+let email = '';
+async function boot() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return show('v-login');
+  const { data: owner, error } = await sb.rpc('is_owner');
+  if (error) { show('v-login'); msg('Could not reach Murry cloud. Check the internet connection and reload.'); return; } // offline is not "not allowed"
+  if (owner !== true) { await signOutHere(); show('v-login'); msg('This account is not allowed.'); return; }
+  email = session.user.email;
+  const { data: keys } = await sb.auth.passkey.list();
+  // No passkey yet: create one first (also on the phone-connect path), then hand off to Murry.
+  if (!keys?.length) return show('v-register');
+  if (wantsPhone()) return show('v-phone');
+  if (new URLSearchParams(location.search).has('setup')) return show('v-register');
+  open();
+}
+let timer;
+function open() {
+  $('gate').hidden = true; $('app').hidden = false; $('out').title = 'Signed in as ' + email;
+  $('talk').hidden = !(window.SpeechRecognition || window.webkitSpeechRecognition);
+  route(); load(); clearInterval(timer);
+  timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('app').hidden) load(); });
+
+// ---------- data ----------
+let D = null, view = { name: 'clients' }, loading = false, more = {}, kind = 'all', callHits = { q: '', ids: new Set() };
+const cache = new Map(); // call id -> transcript, fetched only when opened
+
+async function all(make) {
+  const out = [];
+  for (let from = 0; ; from += 1000) { const { data, error } = await make().range(from, from + 999); if (error) throw error; out.push(...data); if (data.length < 1000) return out; }
+}
+async function load() {
+  if (loading) return; loading = true;
+  try {
+    const week = new Date(Date.now() - 7 * 864e5).toISOString();
+    const [contacts, calls, feed, followUps, tasks, inquiries, review, health, errors] = await Promise.all([
+      all(() => sb.from('contacts').select('*').order('id')),
+      all(() => sb.from('calls').select('id,external_key,contact_name,started_at,duration_sec,summary').order('started_at', { ascending: false }).order('id')),
+      all(() => sb.from('feed_events').select('*').order('occurred_at', { ascending: false }).order('id')),
+      all(() => sb.from('follow_ups').select('*').eq('status', 'open').order('id')),
+      all(() => sb.from('tasks').select('*').eq('status', 'open').order('id')),
+      all(() => sb.from('inquiries').select('*').eq('status', 'open').order('created_at', { ascending: false }).order('id')),
+      sb.from('review_items').select('id', { count: 'exact', head: true }).eq('active', true).is('decided_at', null).then(r => { if (r.error) throw r.error; return r.count; }),
+      sb.from('device_health').select('*').eq('external_key', 'phone').maybeSingle().then(r => { if (r.error) throw r.error; return r.data; }),
+      all(() => sb.from('app_errors').select('*').eq('resolved', false).gte('last_at', week).order('last_at', { ascending: false }).order('id')),
+    ]);
+    const hidden = hiddenNames(contacts), ok = (r, k) => !isHidden(hidden, r[k]);
+    D = { contacts: contacts.filter(r => ok(r, 'name')), calls: calls.filter(r => ok(r, 'contact_name')), feed: feed.filter(r => ok(r, 'title')), followUps: followUps.filter(r => ok(r, 'contact_name')),
+      tasks: tasks.filter(r => ok(r, 'contact_name')), inquiries: inquiries.filter(r => ok(r, 'name')), review, health, errors, at: Date.now() };
+    D.files = buildFiles(D); D.todo = [...D.followUps.map(r => ({ table: 'follow_ups', r })), ...D.tasks.map(r => ({ table: 'tasks', r }))].sort(byDue);
+    $('bad').hidden = true;
+    render(true);
+  } catch (e) {
+    $('bad').textContent = `Couldn't refresh from Murry cloud${D ? ', so this is from ' + when(D.at) : ''}: ${e.message || e}. Trying again in a minute.`; $('bad').hidden = false;
+    if (!D) $('main').innerHTML = '';
+  } finally { loading = false; }
+}
+
+// ---------- drawing ----------
+// Background refreshes wait while something is being typed, read or picked, so nothing jumps.
+const busy = () => { const a = document.activeElement; return !!a?.closest?.('#main') && a.matches('input:not([type=checkbox]),textarea,select') || !!document.querySelector('#main details[open]'); };
+function render(background) {
+  if (!D) return;
+  const openAlerts = D.feed.filter(r => r.status === 'open').length + D.inquiries.length;
+  $('nAlerts').textContent = openAlerts || ''; $('nTodo').textContent = D.todo.length || ''; $('nReview').textContent = D.review || '';
+  $('fresh').textContent = 'Updated ' + new Date(D.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  healthPill();
+  if (background && busy()) return;
+  document.querySelectorAll('[data-view]').forEach(b => b.closest('nav') && (b.dataset.view === (view.name === 'client' ? 'clients' : view.name) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  const q = $('q').value.trim();
+  $('main').innerHTML = q ? searchView(q) : ({ clients: board, client: file, alerts, todo, calls, health })[view.name]();
+}
+const file1 = f => `#client/${encodeURIComponent(f.c.external_key || f.c.id)}`;
+const boat = f => (f.c.boats || []).join(', ') || f.c.boat_interest || '';
+const last = f => f.last ? `${f.last.type === 'call' ? 'Call' : KIND[f.last.type] || 'Alert'} ${day(f.last.at)}` : 'No contact in Murry yet';
+const KIND = { call: 'Call', text: 'Text', whatsapp: 'WhatsApp', email: 'Email', bys: 'BYS email', contract: 'Contract', voicemail: 'Voicemail', web: 'Website', other: 'Alert' };
+
+function todoRow({ table, r }, who) {
+  const b = dueBucket(r.due_at);
+  return `<div class="td"><input type="checkbox" aria-label="Done: ${esc(r.title)}" data-act="done" data-t="${table}" data-id="${r.id}"><span>${esc(r.title)}${who && r.contact_name ? `<br><small>${esc(r.contact_name)}</small>` : ''}</span>
+    <span class="when ${b}">${b === 'over' ? 'Overdue ' : ''}${b === 'today' ? 'Today' : r.due_at ? day(r.due_at) : esc(r.due_text)}</span>
+    ${r.notes ? `<details><summary>Notes</summary><div class="pre mut">${esc(r.notes)}</div></details>` : ''}</div>`;
+}
+function clientCard(f) {
+  const stale = f.group === 'active' && f.quiet !== null && f.quiet > 14;
+  return `<article class="client"><button class="open" data-go="${esc(file1(f))}"><span class="r"><strong>${esc(f.c.name)}</strong><small>${esc(tagLabel(f.tag))}</small></span>
+    <small>${esc(boat(f) || 'No boat noted')}</small><small class="${stale ? 'quiet' : ''}">${esc(last(f))}${stale ? `, quiet ${f.quiet} days` : ''}</small></button>
+    ${f.todo.length ? `<div class="todo">${f.todo.slice(0, 4).map(t => todoRow(t)).join('')}${f.todo.length > 4 ? `<small>and ${f.todo.length - 4} more in the file</small>` : ''}</div>` : ''}</article>`;
+}
+function board() {
+  return `<div class="cols">${GROUPS.map(([g, name]) => {
+    const fs = D.files.filter(f => f.group === g).sort(boardOrder), n = more[g] ? fs.length : 12;
+    const stale = g === 'active' ? fs.filter(f => f.quiet > 14).length : 0;
+    return `<section class="col"><div class="colh"><h2>${name}</h2><span class="mut">${fs.length}</span><span>${stale ? stale + ' going quiet' : ''}</span></div>
+      ${fs.slice(0, n).map(clientCard).join('') || '<p class="empty">Nobody here.</p>'}${fs.length > n ? `<button class="sec" data-more="${g}">Show all ${fs.length}</button>` : ''}</section>`; }).join('')}</div>`;
+}
+function callBody(r) {
+  return `<div class="pre">${esc(r.summary)}</div><details data-call="${r.id}"><summary>Read the conversation</summary><div>${cache.get(r.id) || 'Loading…'}</div></details>`;
+}
+const mins = r => r.duration_sec ? `, ${Math.max(1, Math.round(r.duration_sec / 60))} min` : '';
+function event(x, name) {
+  if (x.type === 'call') return `<div class="ev"><div class="k"><strong>Call</strong>${day(x.at)}</div><div><strong>${esc(name || x.r.contact_name)}${mins(x.r)}</strong>${callBody(x.r)}</div></div>`;
+  const r = x.r;
+  return `<div class="ev"><div class="k"><strong class="t-${esc(x.type)}">${esc(KIND[x.type] || x.type)}</strong>${day(x.at)}</div><div><strong>${esc(r.title)}</strong><div class="pre">${esc(r.body)}</div>
+    ${r.status === 'open' ? `<div class="acts"><button class="sm" data-act="done" data-t="feed_events" data-id="${r.id}">Done</button><button class="sm sec" data-act="snooze" data-t="feed_events" data-id="${r.id}">Snooze a day</button></div>` : ''}</div></div>`;
+}
+function file() {
+  const f = D.files.find(x => String(x.c.external_key || x.c.id) === view.id);
+  if (!f) return '<p class="empty">That client is not in Murry any more.</p><button class="sec" data-go="#clients">Back to clients</button>';
+  const kinds = [...new Set(f.log.map(x => x.type))], log = f.log.filter(x => kind === 'all' || x.type === kind);
+  const phones = f.c.phones?.length ? f.c.phones : [f.c.phone].filter(Boolean), mails = f.c.emails?.length ? f.c.emails : [f.c.email].filter(Boolean);
+  const tags = TAGS.some(([k]) => k === f.tag) ? TAGS : [[f.tag, tagLabel(f.tag)], ...TAGS];
+  return `<button class="sec" data-go="#clients">Back to clients</button><div class="fh"><h1>${esc(f.c.name)}</h1><p>${esc(boat(f) || 'No boat noted')}</p></div>
+  <div class="file"><section class="panel"><h2>Conversations</h2>${kinds.length > 1 ? `<div class="acts">${['all', ...kinds].map(k => `<button class="sm ${k === kind ? '' : 'sec'}" aria-pressed="${k === kind}" data-kind="${esc(k)}">${k === 'all' ? 'All' : esc(KIND[k] || k)}</button>`).join('')}</div>` : ''}
+    ${log.map(x => event(x)).join('') || '<p class="empty">Nothing recorded yet.</p>'}</section>
+  <aside><section class="panel"><h2>To do</h2>${f.todo.map(t => todoRow(t)).join('') || '<p class="empty">Nothing open.</p>'}${addForm(f.c.name)}</section>
+    <section class="panel"><h2>Details</h2><dl><dt>Phone</dt><dd>${phones.map(p => `<a href="tel:${esc(p)}">${esc(phone(p))}</a>`).join('<br>') || 'None'}</dd><dt>Email</dt><dd>${mails.map(m => `<a href="mailto:${esc(m)}">${esc(m)}</a>`).join('<br>') || 'None'}</dd>
+      <dt>Boat</dt><dd>${esc(boat(f) || 'None')}</dd><dt><label for="tag">Tag</label></dt><dd><select id="tag" data-contact="${esc(f.c.id)}">${tags.map(([k, l]) => `<option value="${esc(k)}"${k === f.tag ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></dd>
+      ${f.c.notes ? `<dt>Notes</dt><dd class="pre">${esc(f.c.notes)}</dd>` : ''}</dl></section></aside></div>`;
+}
+const phone = p => { const d = String(p).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : p; };
+const addForm = who => `<form class="add" id="add"><input name="title" aria-label="New to-do" placeholder="Add a to-do" required maxlength="500"><div class="two">${who === undefined ? '<input name="who" aria-label="Who it is for" placeholder="Who (optional)" maxlength="200">' : `<input type="hidden" name="who" value="${esc(who)}">`}<input name="due" type="date" aria-label="Due date"></div>
+  ${who === undefined ? '<textarea name="notes" aria-label="Notes" rows="2" placeholder="Notes"></textarea>' : ''}<button class="sm" type="submit">Add</button></form>`;
+
+function alerts() {
+  const open = D.feed.filter(r => r.status === 'open');
+  return `<div class="stack">${D.inquiries.length ? `<section class="panel"><h2>Website inquiries</h2>${D.inquiries.map(r => `<div class="ev"><div class="k"><strong>Website</strong>${day(r.created_at)}</div><div><strong>${esc(r.name)}</strong><small>${esc([r.phone, r.email, r.boat].filter(Boolean).join(' · '))}</small><div class="pre">${esc(r.message)}</div>
+    <div class="acts"><button class="sm" data-act="handled" data-t="inquiries" data-id="${r.id}">Handled</button></div></div></div>`).join('')}</section>` : ''}
+    <section class="panel"><h2>Open alerts</h2>${open.map(r => event({ type: r.kind, at: r.occurred_at, r })).join('') || '<p class="empty">Nothing waiting.</p>'}</section></div>`;
+}
+function todo() {
+  const B = [['over', 'Overdue'], ['today', 'Today'], ['later', 'Coming up'], ['none', 'No date']];
+  return `<div class="two-pane"><div class="stack">${B.map(([b, name]) => { const l = D.todo.filter(t => dueBucket(t.r.due_at) === b); return l.length ? `<section class="panel"><h2>${name}</h2>${l.map(t => todoRow(t, true)).join('')}</section>` : ''; }).join('') || '<p class="empty">Nothing to do.</p>'}</div>
+    <section class="panel"><h2>New to-do</h2>${addForm()}</section></div>`;
+}
+function calls() {
+  const n = more.calls || 50;
+  return `<section class="panel"><h2>Calls</h2>${D.calls.slice(0, n).map(r => event({ type: 'call', at: r.started_at, r })).join('') || '<p class="empty">No calls yet.</p>'}${D.calls.length > n ? `<button class="sec" data-more="calls">Show 50 more</button>` : ''}</section>`;
+}
+function searchView(q) {
+  const fs = D.files.filter(f => matches(q, f.c.name, boat(f), f.c.phones, f.c.phone, f.c.emails, f.c.email, f.c.notes)).sort(boardOrder);
+  const evs = [...D.calls.filter(r => matches(q, r.contact_name, r.summary) || (callHits.q === q && callHits.ids.has(r.id))).map(r => ({ type: 'call', at: r.started_at, r })),
+    ...D.feed.filter(r => r.kind !== 'call' && matches(q, r.title, r.body)).map(r => ({ type: r.kind, at: r.occurred_at, r }))].sort((a, b) => new Date(b.at) - new Date(a.at));
+  const td = D.todo.filter(t => matches(q, t.r.title, t.r.notes, t.r.contact_name));
+  if (!fs.length && !evs.length && !td.length) return `<p class="empty">${callHits.q === q ? 'Nothing matches. Try fewer words.' : 'Searching call transcripts…'}</p>`;
+  return `<div class="stack">${fs.length ? `<section><div class="cols">${fs.slice(0, 12).map(clientCard).join('')}</div>${fs.length > 12 ? `<p class="empty">${fs.length - 12} more clients match. Add a word to narrow it.</p>` : ''}</section>` : ''}
+    ${td.length ? `<section class="panel"><h2>To do</h2>${td.map(t => todoRow(t, true)).join('')}</section>` : ''}
+    ${evs.length ? `<section class="panel"><h2>Conversations, newest first</h2>${evs.slice(0, 50).map(x => event(x)).join('')}${evs.length > 50 ? `<p class="empty">Showing the newest 50 of ${evs.length}.</p>` : ''}</section>` : ''}</div>`;
+}
+
+// Murry's hourly health check (public.device_health) and its automatic error log (public.app_errors).
+function healthState() {
+  const d = D.health; if (!d) return ['warn', 'No phone check-in yet'];
+  const h = (Date.now() - new Date(d.updated_at)) / 36e5;
+  return h > 3 ? ['warn', `Phone quiet ${Math.floor(h)} h`] : d.ok ? ['ok', 'Phone OK'] : ['bad', `Phone: ${d.problems.length} problem${d.problems.length === 1 ? '' : 's'}`];
+}
+function healthPill() { const [c, t] = healthState(); $('health').className = 'pill ' + c; $('health').textContent = t; }
+function health() {
+  const d = D.health, [c, t] = healthState(), k = d?.checks || {}, yes = (v, n) => `<li>${v ? 'OK' : '<span class="quiet">Off</span>'}: ${n}</li>`;
+  const broken = D.errors.filter(r => !r.fixed_by_murry), fixed = D.errors.filter(r => r.fixed_by_murry);
+  return `<div class="stack"><section class="panel"><h2>Murry on the phone</h2><p><span class="pill ${c}">${t}</span></p>${d ? `<p class="mut">${esc(d.app_version)}, checked ${when(d.updated_at)}</p>
+    ${d.problems?.length ? `<ul>${d.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}<ul>${yes(k.service_running, 'Background service')}${yes(k.wake_running, 'Hey Murray')}${yes(k.cloud_signed_in, 'Cloud sync')}${yes(k.exact_alarms, `Alarms (${Number(k.alarms_pending) || 0} set)`)}${yes(k.notification_listener, 'Message reader')}${yes(!(k.missing_permissions || []).length, 'Permissions')}</ul>
+    ${k.crm_note ? `<p class="mut">DealerRock and BoatWizard: ${esc(k.crm_note)}</p>` : ''}` : ''}</section>
+    <section class="panel"><h2>Errors in the last 7 days</h2>${broken.map(r => `<div class="ev"><div class="k"><strong>${esc(r.area)}</strong>${day(r.last_at)}</div><div>${esc(r.message)} <small>${r.count} time${r.count === 1 ? '' : 's'}, ${esc(r.app_version)}</small>${r.detail ? `<details><summary>Technical detail</summary><div class="pre mut">${esc(r.detail)}</div></details>` : ''}
+      <div class="acts"><button class="sm sec" data-act="resolved" data-t="app_errors" data-id="${r.id}">Resolved</button></div></div></div>`).join('') || '<p class="empty">None open.</p>'}
+      ${fixed.length ? `<details><summary>${fixed.length} fixed by Murry itself</summary>${fixed.map(r => `<p class="mut">${esc(r.message)}, ${r.count} time${r.count === 1 ? '' : 's'}, ${when(r.last_at)}</p>`).join('')}</details>` : ''}</section></div>`;
+}
+
+// A call as a chat thread: Jason on the right, the other person on the left.
+const mmss = ms => { const t = Math.floor((ms || 0) / 1000); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+document.addEventListener('toggle', async e => {
+  const el = e.target; if (!el.matches?.('details[data-call]') || !el.open || cache.has(el.dataset.call)) return;
+  const { data: c, error } = await sb.from('calls').select('transcript,turns').eq('id', el.dataset.call).maybeSingle();
+  const html = error ? `Couldn't load it: ${esc(error.message)}. Close this and open it again.` : c?.turns?.length ? '<div class="thread">' + c.turns.map(t => t.me ? `<div class="bub me">${esc(t.text)}<small>${mmss(t.start_ms)}</small></div>`
+    : `<div class="bub them"><b>${esc(t.name)}</b>${esc(t.text)}<small>${mmss(t.start_ms)}</small></div>`).join('') + '</div>' : c?.transcript ? `<div class="pre mut">${esc(c.transcript)}</div>` : 'No transcript for this call.';
+  if (!error) cache.set(el.dataset.call, html);
+  el.lastElementChild.innerHTML = html;
+}, true);
+
+// ---------- moving around ----------
+function route() {
+  const [name, id] = location.hash.slice(1).split('/');
+  view = ['clients', 'client', 'alerts', 'todo', 'calls', 'health'].includes(name) ? { name, id: decodeURIComponent(id || '') } : { name: 'clients' };
+  kind = 'all'; $('q').value = ''; render(); window.scrollTo(0, 0);
+}
+// Switch at once: waiting for hashchange could wipe a search typed right after the click.
+const go = h => { if (location.hash !== h) history.pushState(null, '', h); route(); };
+window.addEventListener('hashchange', () => { if (!$('app').hidden) route(); });
+
+let typing;
+function search() {
+  render(); clearTimeout(typing);
+  const q = $('q').value.trim(); if (q.length < 3) { callHits = { q, ids: new Set() }; render(); return; }
+  typing = setTimeout(async () => { // transcripts stay in the cloud, so they are searched there
+    let r = sb.from('calls').select('id').limit(200);
+    for (const w of norm(q).split(' ')) r = r.ilike('transcript', `%${w.replace(/[\\%_]/g, '\\$&')}%`);
+    const { data, error } = await r; if ($('q').value.trim() !== q) return;
+    callHits = { q, ids: new Set((data || []).map(x => x.id)) };
+    if (error) toast("Couldn't search call transcripts: " + error.message);
+    if (!document.querySelector('#main details[open]')) render();
+  }, 350);
+}
+$('q').addEventListener('input', search);
+$('ask').onsubmit = e => { e.preventDefault(); search(); };
+document.addEventListener('keydown', e => { if (e.key === '/' && !$('app').hidden && !e.target.matches('input,textarea,select')) { e.preventDefault(); $('q').focus(); } });
+
+let rec;
+$('talk').onclick = () => {
+  if (rec) { rec.stop(); return; }
+  rec = new (window.SpeechRecognition || window.webkitSpeechRecognition)(); rec.lang = 'en-US'; rec.interimResults = true;
+  const stop = () => { rec = null; $('talk').textContent = 'Talk'; $('talk').classList.remove('on'); };
+  rec.onresult = e => { $('q').value = [...e.results].map(r => r[0].transcript).join('').replace(/[.?!]$/, ''); if (e.results[e.results.length - 1].isFinal) search(); };
+  rec.onerror = e => { if (e.error !== 'aborted') toast({ 'not-allowed': 'The browser is blocking the microphone for this site. Allow it from the icon beside the address.', 'no-speech': "I didn't hear anything.", 'audio-capture': 'No microphone found on this computer.', network: 'Voice needs the internet, or this network blocks it.' }[e.error] || 'Voice stopped: ' + e.error); };
+  rec.onend = stop;
+  try { rec.start(); $('talk').textContent = 'Listening…'; $('talk').classList.add('on'); } catch (e) { stop(); toast('Voice could not start.'); }
+};
+
+// ---------- changes ----------
+let toastTimer;
+function toast(text, undo) {
+  $('toast').innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`; $('toast').hidden = false;
+  if (undo) $('toast').querySelector('button').onclick = () => { $('toast').hidden = true; undo(); };
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, undo ? 8000 : 6000);
+}
+async function save(table, id, patch) {
+  const { data, error } = await sb.from(table).update(patch).eq('id', id).select('id');
+  if (error || !data.length) { toast('Not saved: ' + (error?.message || 'that item is gone')); return false; }
+  return true;
+}
+const refresh = async () => { while (loading) await new Promise(r => setTimeout(r, 50)); document.activeElement?.blur?.(); await load(); if (busy()) render(); };
+const now = () => new Date().toISOString(), stamp = t => t === 'follow_ups' || t === 'tasks' ? { updated_at: now() } : {};
+const ACTS = {
+  done: t => [{ status: 'done', ...(stamp(t).updated_at && { done_at: now() }), ...stamp(t) }, 'Done', { status: 'open', ...(stamp(t).updated_at && { done_at: null }), ...stamp(t) }],
+  snooze: () => [{ status: 'snoozed', snoozed_until: new Date(Date.now() + 864e5).toISOString() }, 'Snoozed until tomorrow', { status: 'open', snoozed_until: null }],
+  handled: () => [{ status: 'handled', handled_at: now() }, 'Handled', { status: 'open', handled_at: null }],
+  resolved: () => [{ resolved: true }, 'Marked resolved', { resolved: false }],
+};
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act],[data-go],[data-more],[data-kind],[data-view]'); if (!b) return;
+  const d = b.dataset;
+  if (d.go) return go(d.go);
+  if (d.view) return go('#' + d.view);
+  if (d.kind) { kind = d.kind; return render(); }
+  if (d.more) { more[d.more] = d.more === 'calls' ? (more.calls || 50) + 50 : true; return render(); }
+  const [patch, text, back] = ACTS[d.act](d.t);
+  b.disabled = true;
+  if (!await save(d.t, d.id, patch)) { b.disabled = false; if (b.type === 'checkbox') b.checked = false; return; }
+  toast(text, async () => { if (await save(d.t, d.id, back)) refresh(); }); refresh();
+});
+document.addEventListener('change', async e => {
+  const s = e.target.closest('[data-contact]'); if (!s) return;
+  const c = D.contacts.find(x => x.id === s.dataset.contact), old = c.tags || [];
+  if (!await save('contacts', c.id, { tags: [s.value] })) { s.value = old[0] || ''; return; }
+  toast(`${c.name} is now ${tagLabel(s.value)}`, async () => { if (await save('contacts', c.id, { tags: old })) refresh(); }); refresh();
+});
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'add') return; e.preventDefault();
+  const v = Object.fromEntries(new FormData(e.target)), title = v.title.trim(); if (!title) return;
+  const due = v.due ? new Date(v.due + 'T08:00') : null, btn = e.target.querySelector('button'); btn.disabled = true;
+  const { error } = await sb.from('tasks').insert({ external_key: 'portal:' + crypto.randomUUID(), title, contact_name: (v.who || '').trim(), notes: (v.notes || '').trim(), source: 'portal',
+    due_at: due ? due.toISOString() : null, due_text: due ? due.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '') : '' });
+  if (error) { btn.disabled = false; toast('Not added: ' + error.message); return; }
+  toast('Added. It reaches your phone at its next sync.'); refresh();
+});
+boot().catch(e => { show('v-login'); msg('Murry could not start: ' + (e.message || e)); });

@@ -43,7 +43,7 @@ td.st{font-size:.78rem;color:var(--mut);max-width:220px}.saved{color:var(--clien
 </tr></thead><tbody id="rows"></tbody></table></div>
 </div>
 <script type="module">
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.105.0';
+import { createClient } from '/vendor/supabase-2.105.0.js';
 const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
   { auth: { experimental: { passkey: true }, persistSession: true } });
 const $ = id => document.getElementById(id);
