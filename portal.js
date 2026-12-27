@@ -1,5 +1,5 @@
 import { createClient } from '/vendor/supabase-2.105.0.js';
-import { GROUPS, TAGS, tagLabel, buildFiles, boardOrder, byDue, hiddenNames, isHidden, dueBucket, matches, norm, healthState } from '/board.js';
+import { GROUPS, TAGS, tagLabel, buildFiles, boardOrder, byDue, hiddenNames, isHidden, dueBucket, matches, norm, healthState, finder, pipeline, TIERS, alertText, initials, ago } from '/board.js';
 const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
   { auth: { experimental: { passkey: true }, detectSessionInUrl: true, persistSession: true } });
 const $ = id => document.getElementById(id);
@@ -70,7 +70,7 @@ function open() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('app').hidden) load(); });
 
 // ---------- data ----------
-let D = null, view = { name: 'clients' }, loading = false, more = {}, kind = 'all', callHits = { q: '', ids: new Set() };
+let D = null, view = { name: 'clients' }, loading = false, more = {}, kind = 'all', tier = '', callHits = { q: '', ids: new Set() };
 const cache = new Map(); // call id -> transcript, fetched only when opened
 
 async function all(make) {
@@ -81,7 +81,7 @@ async function load() {
   if (loading) return; loading = true;
   try {
     const week = new Date(Date.now() - 7 * 864e5).toISOString();
-    const [contacts, calls, feed, followUps, tasks, inquiries, review, health, errors] = await Promise.all([
+    const [contacts, calls, feed, followUps, tasks, inquiries, review, health, errors, items] = await Promise.all([
       all(() => sb.from('contacts').select('*').order('id')),
       all(() => sb.from('calls').select('id,external_key,contact_name,started_at,duration_sec,summary').order('started_at', { ascending: false }).order('id')),
       all(() => sb.from('feed_events').select('*').order('occurred_at', { ascending: false }).order('id')),
@@ -91,11 +91,12 @@ async function load() {
       sb.from('review_items').select('id', { count: 'exact', head: true }).eq('active', true).is('decided_at', null).then(r => { if (r.error) throw r.error; return r.count; }),
       sb.from('device_health').select('*').eq('external_key', 'phone').maybeSingle().then(r => { if (r.error) throw r.error; return r.data; }),
       all(() => sb.from('app_errors').select('*').eq('resolved', false).gte('last_at', week).order('last_at', { ascending: false }).order('id')),
+      all(() => sb.from('items').select('*').eq('status', 'open').order('id')),
     ]);
     const hidden = hiddenNames(contacts), ok = (r, k) => !isHidden(hidden, r[k]);
     D = { contacts: contacts.filter(r => ok(r, 'name')), calls: calls.filter(r => ok(r, 'contact_name')), feed: feed.filter(r => ok(r, 'title')), followUps: followUps.filter(r => ok(r, 'contact_name')),
-      tasks: tasks.filter(r => ok(r, 'contact_name')), inquiries: inquiries.filter(r => ok(r, 'name')), review, health, errors, at: Date.now() };
-    D.files = buildFiles(D); D.byName = new Map(D.files.map(f => [f.key, f])); D.todo = [...D.followUps.map(r => ({ table: 'follow_ups', r })), ...D.tasks.map(r => ({ table: 'tasks', r }))].sort(byDue);
+      tasks: tasks.filter(r => ok(r, 'contact_name')), inquiries: inquiries.filter(r => ok(r, 'name')), items, review, health, errors, at: Date.now() };
+    D.files = buildFiles(D); D.find = finder(D.files, f => f.c); D.pipe = pipeline(D); D.todo = [...D.followUps.map(r => ({ table: 'follow_ups', r })), ...D.tasks.map(r => ({ table: 'tasks', r })), ...D.items.map(r => ({ table: 'items', r }))].sort(byDue);
     $('bad').hidden = true;
     render(true);
   } catch (e) {
@@ -116,20 +117,22 @@ function render(background) {
   if (background && busy()) return;
   document.querySelectorAll('[data-view]').forEach(b => b.closest('nav') && (b.dataset.view === (view.name === 'client' ? 'clients' : view.name) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   const q = $('q').value.trim();
-  $('main').innerHTML = q ? searchView(q) : ({ clients: board, client: file, alerts, todo, calls, health })[view.name]();
+  $('main').innerHTML = q ? searchView(q) : ({ clients: board, pipeline: pipe, client: file, alerts, todo, calls, health })[view.name]();
 }
 const file1 = f => `#client/${encodeURIComponent(f.c.external_key || f.c.id)}`;
 // A name anywhere opens that client's file, except inside that same file.
-const who1 = name => { const f = D.byName.get(norm(name)); return f && !(view.name === 'client' && file1(f) === location.hash) ? `<a class="who" href="${esc(file1(f))}">${esc(name)}</a>` : esc(name); };
+const who1 = name => { const f = D.find(name); return f && !(view.name === 'client' && file1(f) === location.hash) ? `<a class="who" href="${esc(file1(f))}">${esc(name)}</a>` : esc(name); };
 const boat = f => (f.c.boats || []).join(', ') || f.c.boat_interest || '';
 const last = f => f.last ? `${f.last.type === 'call' ? 'Call' : KIND[f.last.type] || 'Alert'} ${day(f.last.at)}` : 'No contact in Murry yet';
 const KIND = { call: 'Call', text: 'Text', whatsapp: 'WhatsApp', email: 'Email', bys: 'BYS email', contract: 'Contract', voicemail: 'Voicemail', web: 'Website', other: 'Alert' };
 
+const TODO = { follow_ups: 'Follow-up', tasks: 'Task', items: 'Item' };
 function todoRow({ table, r }, who) {
-  const b = dueBucket(r.due_at);
-  return `<div class="td"><input type="checkbox" aria-label="Done: ${esc(r.title)}" data-act="done" data-t="${table}" data-id="${r.id}"><span>${esc(r.title)}${who && r.contact_name ? `<br><small>${who1(r.contact_name)}</small>` : ''}</span>
+  const b = dueBucket(r.due_at), call = r.call_key && D.calls.find(c => c.external_key === r.call_key);
+  return `<div class="td"><input type="checkbox" aria-label="Done: ${esc(r.title)}" data-act="done" data-t="${table}" data-id="${r.id}"><span>${esc(r.title)}${who ? `<br><small>${TODO[table]}${r.contact_name ? ', ' + who1(r.contact_name) : ''}</small>` : ''}</span>
     <span class="when ${b}">${b === 'over' ? 'Overdue ' : ''}${b === 'today' ? 'Today' : r.due_at ? day(r.due_at) : esc(r.due_text)}</span>
-    ${r.notes ? `<details><summary>Notes</summary><div class="pre mut">${esc(r.notes)}</div></details>` : ''}</div>`;
+    <details><summary>Details</summary>${r.notes ? `<div class="pre mut">${esc(r.notes)}</div>` : ''}<small>${TODO[table]}${r.source === 'call' ? ' from a call' : ''}, added ${when(r.created_at)}</small>
+      ${call ? `<div class="from"><strong>Call ${when(call.started_at)}</strong>${callBody(call)}</div>` : ''}<div class="acts"><button class="sm sec" data-act="remove" data-t="${table}" data-id="${r.id}">Delete</button></div></details></div>`;
 }
 function clientCard(f) {
   const stale = f.group === 'active' && f.quiet !== null && f.quiet > 14;
@@ -137,8 +140,11 @@ function clientCard(f) {
     <small>${esc(boat(f) || 'No boat noted')}</small><small class="${stale ? 'quiet' : ''}">${esc(last(f))}${stale ? `, quiet ${f.quiet} days` : ''}</small></button>
     ${f.todo.length ? `<div class="todo">${f.todo.slice(0, 4).map(t => todoRow(t)).join('')}${f.todo.length > 4 ? `<small>and ${f.todo.length - 4} more in the file</small>` : ''}</div>` : ''}</article>`;
 }
+const reviewRow = c => `<div class="ev"><div class="k">${c.suggested_tag ? `<strong>${esc(tagLabel(c.suggested_tag))}</strong>suggested` : ''}</div><div><strong>${esc(c.name)}</strong> <small>${esc([c.phone && phone(c.phone), c.email, c.suggested_boat].filter(Boolean).join(' · '))}</small>
+  <div class="acts"><button class="sm" data-act="approve" data-t="contacts" data-id="${esc(c.id)}">Approve</button><button class="sm sec" data-act="exclude" data-t="contacts" data-id="${esc(c.id)}">Exclude</button></div></div></div>`;
 function board() {
-  return `<div class="cols">${GROUPS.map(([g, name]) => {
+  const pending = D.contacts.filter(c => c.review_status === 'pending');
+  return `${pending.length ? `<section class="panel waiting"><h2>Contacts to review</h2>${pending.map(reviewRow).join('')}</section>` : ''}<div class="cols">${GROUPS.map(([g, name]) => {
     const fs = D.files.filter(f => f.group === g).sort(boardOrder), n = more[g] ? fs.length : 12;
     const stale = g === 'active' ? fs.filter(f => f.quiet > 14).length : 0;
     return `<section class="col"><div class="colh"><h2>${name}</h2><span class="mut">${fs.length}</span><span>${stale ? stale + ' going quiet' : ''}</span></div>
@@ -170,8 +176,28 @@ function file() {
 }
 const phone = p => { const d = String(p).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : p; };
 const addForm = who => `<form class="add" id="add"><input name="title" aria-label="New to-do" placeholder="Add a to-do" required maxlength="500"><div class="two">${who === undefined ? '<input name="who" aria-label="Who it is for" placeholder="Who (optional)" maxlength="200">' : `<input type="hidden" name="who" value="${esc(who)}">`}<input name="due" type="date" aria-label="Due date"></div>
+  <select name="table" aria-label="Kind of to-do"><option value="tasks">Task</option><option value="follow_ups"${who === undefined ? '' : ' selected'}>Follow-up</option></select>
   ${who === undefined ? '<textarea name="notes" aria-label="Notes" rows="2" placeholder="Notes"></textarea>' : ''}<button class="sm" type="submit">Add</button></form>`;
 
+// The phone's Pipeline: what came in today and this week, by group, with the next to-dos beside it.
+function pipe() {
+  const P = D.pipe, list = tier ? P.week.filter(x => x.tier === tier) : P.rows, n = more.pipe || 25, total = P.week.length;
+  const hour = new Date().getHours(), label = TIERS.find(([k]) => k === tier)?.[2];
+  return `<div class="ph"><h1>${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}, Jason</h1><p class="mut">${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p></div>
+  <section class="panel hero"><div class="big"><div><strong>${P.today}</strong> ${P.today === 1 ? 'new touchpoint' : 'new touchpoints'} today</div><div><strong>${total}</strong> in the last 7 days</div></div>
+    <div class="seg" aria-hidden="true">${TIERS.filter(([k]) => P.count[k]).map(([k]) => `<i class="b-${k}" style="flex:${P.count[k]}"></i>`).join('')}</div>
+    <div class="stats">${TIERS.map(([k, , l]) => `<button class="stat" data-tier="${k}" aria-pressed="${k === tier}"><i class="b-${k}"></i><strong>${P.count[k]}</strong>${l}</button>`).join('')}<button class="stat" data-go="#todo"><i class="b-todo"></i><strong>${D.todo.length}</strong>To do</button></div></section>
+  <div class="two-pane pp"><section class="panel"><div class="colh"><h2>${tier ? `${label}, last 7 days` : 'Latest'}</h2><span class="mut">${list.length}</span>${tier ? '<button class="sm sec" data-tier="">Show everything</button>' : ''}</div>
+    ${list.slice(0, n).map(pipeRow).join('') || `<p class="empty">${tier ? 'None in the last 7 days.' : 'All quiet. New buyer and seller inquiries land here.'}</p>`}${list.length > n ? '<button class="sec" data-more="pipe">Show 25 more</button>' : ''}</section>
+  <section class="panel"><div class="colh"><h2>To do</h2><span class="mut">${D.todo.length} open</span></div>${D.todo.slice(0, 8).map(t => todoRow(t, true)).join('') || '<p class="empty">Nothing to do.</p>'}${D.todo.length > 8 ? '<button class="sec" data-go="#todo">See all</button>' : ''}</section></div>`;
+}
+function pipeRow({ r, tier: t }) {
+  const waiting = r.status === 'open' || (r.status === 'snoozed' && new Date(r.snoozed_until || 0) <= Date.now()), at = `data-t="feed_events" data-id="${r.id}"`;
+  return `<div class="pr b-${t}"><span class="av" aria-hidden="true">${esc(initials(r.title))}</span><div><div class="r"><strong>${who1(r.title)}</strong><small title="${esc(when(r.occurred_at))}">${ago(r.occurred_at)}</small></div>
+    <small><b class="tier">${TIERS.find(([k]) => k === t)[1]}</b> ${esc(KIND[r.kind] || r.kind)}</small><div class="pre">${esc(alertText(r))}</div>
+    <div class="acts">${waiting ? `<button class="sm" data-act="done" ${at}>Done</button><button class="sm sec" data-act="snooze" ${at}>Snooze a day</button>`
+      : `<small>${r.status === 'snoozed' ? 'Snoozed until ' + when(r.snoozed_until) : 'Handled'}</small><button class="sm sec" data-act="reopen" ${at}>Reopen</button>`}</div></div></div>`;
+}
 function alerts() {
   const open = D.feed.filter(r => r.status === 'open');
   return `<div class="stack">${D.inquiries.length ? `<section class="panel"><h2>Website inquiries</h2>${D.inquiries.map(r => `<div class="ev"><div class="k"><strong>Website</strong>${day(r.created_at)}</div><div><strong>${who1(r.name)}</strong> <small>${esc([r.phone, r.email, r.boat].filter(Boolean).join(' · '))}</small><div class="pre">${esc(r.message)}</div>
@@ -225,7 +251,7 @@ document.addEventListener('toggle', async e => {
 // ---------- moving around ----------
 function route() {
   const [name, id] = location.hash.slice(1).split('/');
-  view = ['clients', 'client', 'alerts', 'todo', 'calls', 'health'].includes(name) ? { name, id: decodeURIComponent(id || '') } : { name: 'clients' };
+  view = ['clients', 'pipeline', 'client', 'alerts', 'todo', 'calls', 'health'].includes(name) ? { name, id: decodeURIComponent(id || '') } : { name: 'clients' };
   const s = history.state || {}; // the search and scroll position this screen was left with
   kind = 'all'; $('q').value = s.q || ''; s.q ? search() : render(); window.scrollTo(0, s.y || 0);
 }
@@ -277,22 +303,27 @@ async function save(table, id, patch) {
 const refresh = async () => { while (loading) await new Promise(r => setTimeout(r, 50)); document.activeElement?.blur?.(); await load(); if (busy()) render(); };
 const now = () => new Date().toISOString(), stamp = t => t === 'follow_ups' || t === 'tasks' ? { updated_at: now() } : {};
 const ACTS = {
-  done: t => [{ status: 'done', ...(stamp(t).updated_at && { done_at: now() }), ...stamp(t) }, 'Done', { status: 'open', ...(stamp(t).updated_at && { done_at: null }), ...stamp(t) }],
+  remove: t => t === 'items' ? [{ status: 'dismissed' }, 'Deleted', { status: 'open' }] : [{ status: 'deleted', ...stamp(t) }, 'Deleted', { status: 'open', ...stamp(t) }],
+  approve: () => [{ review_status: 'approved', reviewed_at: now() }, 'Approved', { review_status: 'pending', reviewed_at: null }],
+  exclude: () => [{ review_status: 'excluded', reviewed_at: now() }, 'Excluded. Murry will stop capturing them and clear what it has.', { review_status: 'pending', reviewed_at: null }],
+  done: t => t === 'items' ? [{ status: 'done', completed_at: now() }, 'Done', { status: 'open', completed_at: null }] : [{ status: 'done', ...(stamp(t).updated_at && { done_at: now() }), ...stamp(t) }, 'Done', { status: 'open', ...(stamp(t).updated_at && { done_at: null }), ...stamp(t) }],
   snooze: () => [{ status: 'snoozed', snoozed_until: new Date(Date.now() + 864e5).toISOString() }, 'Snoozed until tomorrow', { status: 'open', snoozed_until: null }],
+  reopen: (t, r) => [{ status: 'open', snoozed_until: null }, 'Reopened', { status: r.status, snoozed_until: r.snoozed_until }],
   handled: () => [{ status: 'handled', handled_at: now() }, 'Handled', { status: 'open', handled_at: null }],
   resolved: () => [{ resolved: true }, 'Marked resolved', { resolved: false }],
 };
 document.addEventListener('click', async e => {
   const a = e.target.closest('a.who');
   if (a) { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); return go(a.hash); }
-  const b = e.target.closest('[data-act],[data-go],[data-back],[data-more],[data-kind],[data-view]'); if (!b) return;
+  const b = e.target.closest('[data-act],[data-go],[data-back],[data-more],[data-kind],[data-tier],[data-view]'); if (!b) return;
   const d = b.dataset;
   if (d.back) return history.back();
   if (d.go) return go(d.go);
   if (d.view) return go('#' + d.view);
+  if (d.tier !== undefined) { tier = d.tier === tier ? '' : d.tier; more.pipe = 0; render(); $('main').querySelector(`[data-tier="${tier || d.tier || 'hot'}"]`)?.focus(); return; }
   if (d.kind) { kind = d.kind; return render(); }
-  if (d.more) { more[d.more] = d.more === 'calls' ? (more.calls || 50) + 50 : true; return render(); }
-  const [patch, text, back] = ACTS[d.act](d.t);
+  if (d.more) { more[d.more] = d.more === 'calls' ? (more.calls || 50) + 50 : d.more === 'pipe' ? (more.pipe || 25) + 25 : true; return render(); }
+  const [patch, text, back] = ACTS[d.act](d.t, D.feed.find(r => r.id === d.id));
   b.disabled = true;
   if (!await save(d.t, d.id, patch)) { b.disabled = false; if (b.type === 'checkbox') b.checked = false; return; }
   toast(text, async () => { if (await save(d.t, d.id, back)) refresh(); }); refresh();
@@ -307,7 +338,7 @@ document.addEventListener('submit', async e => {
   if (e.target.id !== 'add') return; e.preventDefault();
   const v = Object.fromEntries(new FormData(e.target)), title = v.title.trim(); if (!title) return;
   const due = v.due ? new Date(v.due + 'T08:00') : null, btn = e.target.querySelector('button'); btn.disabled = true;
-  const { error } = await sb.from('tasks').insert({ external_key: 'portal:' + crypto.randomUUID(), title, contact_name: (v.who || '').trim(), notes: (v.notes || '').trim(), source: 'portal',
+  const { error } = await sb.from(v.table === 'follow_ups' ? 'follow_ups' : 'tasks').insert({ external_key: 'portal:' + crypto.randomUUID(), title, contact_name: (v.who || '').trim(), notes: (v.notes || '').trim(), source: 'portal',
     due_at: due ? due.toISOString() : null, due_text: due ? due.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '') : '' });
   if (error) { btn.disabled = false; toast('Not added: ' + error.message); return; }
   toast('Added. It reaches your phone at its next sync.'); refresh();

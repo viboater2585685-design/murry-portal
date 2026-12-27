@@ -35,7 +35,7 @@ nav b{margin-left:6px;color:#f7cd76;font-weight:600}
 </style></head><body>
 <div class="gate" id="gate" hidden><div><h1 style="color:var(--fg)">Lead review</h1><p>Sign in on the Murry portal first.</p><a href="/">Sign in</a></div></div>
 <div id="app" hidden>
-<div class="bar"><strong>Murry</strong><nav aria-label="Sections"><a href="/#clients">Clients</a><a href="/#alerts">Alerts<b id="nAlerts"></b></a><a href="/#todo">To do<b id="nTodo"></b></a><a href="/#calls">Calls</a><a href="/review.html" aria-current="page">Lead review<b id="nReview"></b></a></nav><a id="health" class="pill" href="/#health">Phone</a><button id="out">Sign out</button></div>
+<div class="bar"><strong>Murry</strong><nav aria-label="Sections"><a href="/#clients">Clients</a><a href="/#pipeline">Pipeline</a><a href="/#alerts">Alerts<b id="nAlerts"></b></a><a href="/#todo">To do<b id="nTodo"></b></a><a href="/#calls">Calls</a><a href="/review.html" aria-current="page">Lead review<b id="nReview"></b></a></nav><a id="health" class="pill" href="/#health">Phone</a><button id="out">Sign out</button></div>
 <header>
   <h1>Lead review</h1>
   <div class="tabs" id="tabs"></div>
@@ -165,7 +165,7 @@ async function loadMenu() {
       if (error) throw error; out.push(...data); if (data.length < 1000) return out; }
   };
   try {
-    const [excluded, feed, inquiries, followUps, tasks, phone] = await Promise.all([names('contacts', 'name,review_status', 'review_status', 'excluded'), names('feed_events', 'title', 'status', 'open'),
+    const [excluded, feed, inquiries, followUps, tasks, phone] = await Promise.all([names('contacts', 'name,review_status,phone,phones,email,emails', 'review_status', 'excluded'), names('feed_events', 'title', 'status', 'open'),
       names('inquiries', 'name', 'status', 'open'), names('follow_ups', 'contact_name', 'status', 'open'), names('tasks', 'contact_name', 'status', 'open'),
       sb.from('device_health').select('*').eq('external_key', 'phone').maybeSingle()]);
     if (phone.error) throw phone.error;

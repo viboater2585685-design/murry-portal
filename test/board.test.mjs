@@ -1,7 +1,7 @@
 // node --test test/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFiles, boardOrder, mentions, hiddenNames, isHidden, dueBucket, matches, healthState } from '../board.js';
+import { buildFiles, boardOrder, mentions, hiddenNames, isHidden, dueBucket, matches, healthState, finder, pipeline, alertText, initials } from '../board.js';
 const now = Date.parse('2027-01-05T18:00:00Z'), ago = d => new Date(now - d * 864e5).toISOString();
 const con = (name, tag, x = {}) => ({ name, tags: tag ? [tag] : [], review_status: 'approved', ...x });
 const data = x => ({ contacts: [], calls: [], feed: [], followUps: [], tasks: [], ...x });
@@ -50,4 +50,23 @@ test('phone status goes amber when quiet and red on problems', () => {
   assert.deepEqual(healthState({ updated_at: ago(0), ok: true, problems: [] }, now), ['ok', 'Phone OK']);
   assert.deepEqual(healthState({ updated_at: ago(0), ok: false, problems: ['x'] }, now), ['bad', 'Phone: 1 problem']);
   assert.deepEqual(healthState({ updated_at: ago(1), ok: true, problems: [] }, now), ['warn', 'Phone quiet 24 h']);
+});
+test('a sender is found by linked number or email, then by name', () => {
+  const pat = con('Pat Doe', 'lead', { phones: ['3605550101'], emails: ['pat@example.com'] }), find = finder([pat, con('Lee Roe', 'client')]);
+  assert.equal(find('(360) 555-0101'), pat); assert.equal(find('+13605550101'), pat); assert.equal(find('Pat D <PAT@example.com>'), pat); assert.equal(find('lee  roe').name, 'Lee Roe');
+  assert.equal(find('Sample Marine 12 Dock 34'), null); assert.equal(find(''), null);
+  assert.equal(one({ contacts: [pat], feed: [{ kind: 'email', title: 'pat@example.com', body: 'hi', occurred_at: ago(1) }] }).log.length, 1);
+  assert.ok(isHidden(hiddenNames([{ ...pat, review_status: 'excluded' }]), '360-555-0101'));
+});
+test('pipeline groups follow the phone: tag, buying words, known people, then new leads', () => {
+  const contacts = [con('Pat Doe', 'owner'), con('Vic Vendor', 'vendor'), con('Home Friend', 'personal'), con('No Show', '', { review_status: 'excluded' }), con('Untagged Al', '')];
+  const f = (title, kind, body, d = 1) => ({ title, kind, body, occurred_at: ago(d) });
+  const p = pipeline(data({ contacts, calls: [{ contact_name: 'Known Caller' }], feed: [f('Pat Doe', 'text', 'Text: Pat Doe\nready to buy'), f('Vic Vendor', 'email', 'Email from Vic Vendor: survey done'), f('Home Friend', 'text', 'x'), f('No Show', 'text', 'x'),
+    f('Untagged Al', 'email', 'Email from Untagged Al: wants a sea trial'), f('Known Caller', 'email', 'Email from Known Caller: hello'), f('360-555-0199', 'text', 'Text: 360-555-0199\nhello'), f('SignNow', 'other', 'SignNow\nsurvey', 0), f('New Person', 'web', 'Website inquiry from New Person: hi', 9)] }), now);
+  assert.deepEqual(Object.fromEntries(p.rows.map(x => [x.r.title, x.tier])), { SignNow: 'other', 'Pat Doe': 'client', 'Vic Vendor': 'other', 'Untagged Al': 'hot', 'Known Caller': 'client', '360-555-0199': 'lead', 'New Person': 'lead' });
+  assert.equal(p.today, 1); assert.deepEqual(p.count, { hot: 1, lead: 1, client: 2, other: 2 }); assert.equal(p.rows[0].r.title, 'SignNow');
+});
+test('alert text drops the opening the row already shows', () => {
+  assert.equal(alertText({ body: 'Text: Pat Doe\nSee you: 9am' }), 'See you: 9am'); assert.equal(alertText({ body: 'Email from Pat Doe: about the offer\nTo do: reply' }), 'about the offer\nTo do: reply');
+  assert.equal(alertText({ body: 'SignNow\nSigned' }), 'Signed'); assert.equal(alertText({ body: 'Just a line' }), 'Just a line'); assert.equal(initials('pat doe'), 'PD'); assert.equal(initials('360-555'), '#');
 });
