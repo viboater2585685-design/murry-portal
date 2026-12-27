@@ -11,7 +11,7 @@ header h1{font-size:1.05rem;margin:0 .6rem 0 0;font-weight:600}header a{color:va
 select,input{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:.35rem .45rem;font:inherit;font-size:.85rem}
 input[type=search]{min-width:220px}label.ck{color:var(--mut);font-size:.85rem;display:flex;gap:.3rem;align-items:center}
 .sp{flex:1}#stat{color:var(--mut);font-size:.8rem}
-.wrap{overflow:auto;height:calc(100vh - 64px)}
+.wrap{overflow:auto}
 table{border-collapse:separate;border-spacing:0;width:100%;min-width:1100px}
 th{position:sticky;top:0;z-index:2;background:var(--panel);text-align:left;font-weight:600;font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);padding:.5rem;border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap}
 td{padding:.45rem .5rem;border-bottom:1px solid var(--line);vertical-align:top}
@@ -24,12 +24,18 @@ td a{color:#9cc4ff;text-decoration:none}td a:hover{text-decoration:underline}
 td.dec select{width:100%;min-width:180px}td.dec select+select,td.dec select+input{margin-top:.3rem}
 td.st{font-size:.78rem;color:var(--mut);max-width:220px}.saved{color:var(--client)}.wait{color:var(--follow)}.err{color:var(--hot)}
 .gate{min-height:100vh;display:grid;place-items:center;text-align:center;color:var(--mut)}.gate a{color:#fff;background:var(--acc);padding:.7rem 1.1rem;border-radius:10px;text-decoration:none;display:inline-block;margin-top:1rem}
+/* Same menu as the rest of the portal (index.html, portal.css). */
+#app{display:flex;flex-direction:column;height:100vh}.wrap{flex:1;min-height:0}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px;padding:14px 28px;border-bottom:1px solid #223049;font-size:15px}.bar strong{font-size:22px}
+nav{display:flex;flex-wrap:wrap;gap:4px}nav a{padding:9px 14px;border-radius:8px;color:#b3c0ce;font-weight:500;text-decoration:none}nav a:hover{color:var(--fg)}nav a[aria-current]{background:#1b2a44;color:#fff;font-weight:600}
+#out{margin-left:auto;padding:5px 11px;border-radius:9px;border:1px solid #34486b;background:transparent;color:var(--fg);font:600 14px system-ui,sans-serif;cursor:pointer}.bar :focus-visible{outline:2px solid #9cc4ff;outline-offset:2px}
 [hidden]{display:none!important}
 </style></head><body>
 <div class="gate" id="gate" hidden><div><h1 style="color:var(--fg)">Lead review</h1><p>Sign in on the Murry portal first.</p><a href="/">Sign in</a></div></div>
 <div id="app" hidden>
+<div class="bar"><strong>Murry</strong><nav aria-label="Sections"><a href="/#clients">Clients</a><a href="/#alerts">Alerts</a><a href="/#todo">To do</a><a href="/#calls">Calls</a><a href="/review.html" aria-current="page">Lead review</a><a href="/#health">Phone health</a></nav><button id="out">Sign out</button></div>
 <header>
-  <h1>Lead review</h1><a href="/">← Portal</a>
+  <h1>Lead review</h1>
   <div class="tabs" id="tabs"></div>
   <select id="kind"><option value="">All kinds</option></select>
   <select id="state"><option value="open">Undecided</option><option value="decided">Decided</option><option value="all">All</option></select>
@@ -142,6 +148,9 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; render(); return; }
   const h = e.target.closest('th[data-s]'); if (h) { const k = h.dataset.s; sortDir = sortKey === k ? -sortDir : 1; sortKey = k; render(); } });
 ['q','kind','state','nameless'].forEach(id => $(id).addEventListener('input', render));
+
+// 'local' only: the default signs out every device, the phone included.
+$('out').onclick = async () => { await sb.auth.signOut({ scope: 'local' }); location.href = '/'; };
 
 const { data: { session } } = await sb.auth.getSession();
 if (!session) { $('gate').hidden = false; }
