@@ -18,8 +18,8 @@ nav button:hover,nav a:hover{color:var(--fg)}nav button[aria-current]{background
 .right{margin-left:auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .pill{padding:4px 11px;border-radius:99px;font-size:14px;background:#1b2a44;color:var(--mut)}.pill.ok{background:#143527;color:var(--ok)}.pill.warn{background:var(--warnbg);color:var(--warn)}.pill.bad{background:#46201d;color:var(--hot)}
 .banner{margin-top:14px;padding:12px 18px;border-radius:10px;background:#46201d;color:#ffd9d4}
-#ask{display:flex;align-items:center;gap:12px;margin:18px 0 22px;padding:6px 8px 6px 18px;border-radius:14px;background:var(--panel);border:1px solid var(--edge)}#ask:focus-within{border-color:var(--link)}
-#ask label{font-weight:600}#ask input{flex:1;min-width:0;height:42px;border:0;background:transparent;font-size:17px;outline:0}#talk.on{background:var(--hot)}
+#find{display:flex;align-items:center;gap:12px;margin:18px 0 22px;padding:6px 8px 6px 18px;border-radius:14px;background:var(--panel);border:1px solid var(--edge)}#find:focus-within{border-color:var(--link)}
+#find label{font-weight:600}#find input{flex:1;min-width:0;height:42px;border:0;background:transparent;font-size:17px;outline:0}#talk.on{background:var(--hot)}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:24px;align-items:start}
 .col{display:flex;flex-direction:column;gap:12px;min-width:0}.colh{display:flex;align-items:baseline;gap:10px}.colh h2{font-size:18px}.colh span:last-child{margin-left:auto;color:var(--warn);font-size:14px;font-weight:600}
 article.client{border-radius:14px;border:1px solid var(--edge);background:var(--card);overflow:hidden}
@@ -58,3 +58,7 @@ a.who{color:inherit;text-decoration:underline;text-decoration-color:var(--edge);
 .av{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--t);font-weight:600}.tier{margin-right:6px;color:var(--t);font-weight:600}
 .waiting{margin-bottom:24px}.from{margin-top:8px}.from strong{display:block}
 #boat{display:flex;gap:8px;align-items:center}#boat button{flex:none}#boat input{padding:6px 8px}.cut{margin-top:14px}.cut p{margin:6px 0 10px}
+/* Ask Murry */
+.chat{display:flex;flex-direction:column;gap:14px;max-width:900px}.chat .thread{gap:10px;margin:0}.chat .bub{overflow-wrap:anywhere}.chat .did{align-self:flex-start;color:var(--ok);font-size:14px}
+#askForm{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:end}#askForm textarea{resize:vertical;font-size:16px}#askTalk.on{background:var(--hot);color:#0b1220}
+.tries{display:flex;flex-wrap:wrap;gap:8px}

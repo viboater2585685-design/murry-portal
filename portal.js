@@ -117,10 +117,11 @@ function render(background) {
   $('nAlerts').textContent = openAlerts || ''; $('nTodo').textContent = D.todo.length || ''; $('nReview').textContent = D.review || '';
   $('fresh').textContent = 'Updated ' + new Date(D.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   healthPill();
-  if (background && busy()) return;
+  if (background && (busy() || $('askForm'))) return; // the chat has nothing to refresh, and may hold a half-typed question
   document.querySelectorAll('[data-view]').forEach(b => b.closest('nav') && (b.dataset.view === (view.name === 'client' ? 'clients' : view.name) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   const q = $('q').value.trim();
-  $('main').innerHTML = q ? searchView(q) : ({ clients: board, pipeline: pipe, client: file, alerts, todo, calls, health })[view.name]();
+  $('main').innerHTML = q ? searchView(q) : ({ clients: board, pipeline: pipe, client: file, alerts, todo, calls, health, ask })[view.name]();
+  if (!q && view.name === 'ask') { openChat(); $('askQ').focus({ preventScroll: true }); }
 }
 const file1 = f => `#client/${encodeURIComponent(f.c.external_key || f.c.id)}`;
 // A name anywhere opens that client's file, except inside that same file.
@@ -229,8 +230,9 @@ function searchView(q) {
   const evs = [...D.calls.filter(r => matches(q, r.contact_name, r.summary) || (callHits.q === q && callHits.ids.has(r.id))).map(r => ({ type: 'call', at: r.started_at, r })),
     ...D.feed.filter(r => r.kind !== 'call' && matches(q, r.title, r.body)).map(r => ({ type: r.kind, at: r.occurred_at, r }))].sort((a, b) => new Date(b.at) - new Date(a.at));
   const td = D.todo.filter(t => matches(q, t.r.title, t.r.notes, t.r.contact_name));
-  if (!fs.length && !evs.length && !td.length) return `<p class="empty">${callHits.q === q ? 'Nothing matches. Try fewer words.' : 'Searching call transcripts…'}</p>`;
-  return `<div class="stack">${fs.length ? `<section><div class="cols">${fs.slice(0, 12).map(clientCard).join('')}</div>${fs.length > 12 ? `<p class="empty">${fs.length - 12} more clients match. Add a word to narrow it.</p>` : ''}</section>` : ''}
+  const askIt = `<div class="acts" style="margin:0 0 16px"><button class="sm sec" data-ask="${esc(q)}">Ask Murry: ${esc(q)}</button></div>`;
+  if (!fs.length && !evs.length && !td.length) return `${askIt}<p class="empty">${callHits.q === q ? 'Nothing matches. Try fewer words.' : 'Searching call transcripts…'}</p>`;
+  return `${askIt}<div class="stack">${fs.length ? `<section><div class="cols">${fs.slice(0, 12).map(clientCard).join('')}</div>${fs.length > 12 ? `<p class="empty">${fs.length - 12} more clients match. Add a word to narrow it.</p>` : ''}</section>` : ''}
     ${td.length ? `<section class="panel"><h2>To do</h2>${td.map(t => todoRow(t, true)).join('')}</section>` : ''}
     ${evs.length ? `<section class="panel"><h2>Conversations, newest first</h2>${evs.slice(0, 50).map(x => event(x)).join('')}${evs.length > 50 ? `<p class="empty">Showing the newest 50 of ${evs.length}.</p>` : ''}</section>` : ''}</div>`;
 }
@@ -262,7 +264,7 @@ document.addEventListener('toggle', async e => {
 // ---------- moving around ----------
 function route() {
   const [name, id] = location.hash.slice(1).split('/');
-  view = ['clients', 'pipeline', 'client', 'alerts', 'todo', 'calls', 'health'].includes(name) ? { name, id: decodeURIComponent(id || '') } : { name: 'clients' };
+  view = ['clients', 'pipeline', 'client', 'alerts', 'todo', 'calls', 'health', 'ask'].includes(name) ? { name, id: decodeURIComponent(id || '') } : { name: 'clients' };
   const s = history.state || {}; // the search and scroll position this screen was left with
   kind = 'all'; $('q').value = s.q || ''; s.q ? search() : render(); window.scrollTo(0, s.y || 0);
 }
@@ -285,19 +287,70 @@ function search() {
   }, 350);
 }
 $('q').addEventListener('input', search);
-$('ask').onsubmit = e => { e.preventDefault(); search(); };
+$('find').onsubmit = e => { e.preventDefault(); search(); };
 document.addEventListener('keydown', e => { if (e.key === '/' && !$('app').hidden && !e.target.matches('input,textarea,select')) { e.preventDefault(); $('q').focus(); } });
 
 let rec;
-$('talk').onclick = () => {
+// Fills a box from the microphone. Only a search runs by itself; a question waits for Send, so a pause can't cut it off.
+function listen(btn, box, done) {
   if (rec) { rec.stop(); return; }
   rec = new (window.SpeechRecognition || window.webkitSpeechRecognition)(); rec.lang = 'en-US'; rec.interimResults = true;
-  const stop = () => { rec = null; $('talk').textContent = 'Talk'; $('talk').classList.remove('on'); };
-  rec.onresult = e => { $('q').value = [...e.results].map(r => r[0].transcript).join('').replace(/[.?!]$/, ''); if (e.results[e.results.length - 1].isFinal) search(); };
+  const had = done ? '' : box.value.trim() && box.value.trim() + ' ';
+  rec.continuous = !done;
+  const stop = () => { rec = null; btn.textContent = 'Talk'; btn.classList.remove('on'); };
+  rec.onresult = e => { const t = [...e.results].map(r => r[0].transcript).join(''); box.value = done ? t.replace(/[.?!]$/, '') : had + t; if (!done) draft = box.value; if (done && e.results[e.results.length - 1].isFinal) done(); };
   rec.onerror = e => { if (e.error !== 'aborted') toast({ 'not-allowed': 'The browser is blocking the microphone for this site. Allow it from the icon beside the address.', 'no-speech': "I didn't hear anything.", 'audio-capture': 'No microphone found on this computer.', network: 'Voice needs the internet, or this network blocks it.' }[e.error] || 'Voice stopped: ' + e.error); };
   rec.onend = stop;
-  try { rec.start(); $('talk').textContent = 'Listening…'; $('talk').classList.add('on'); } catch (e) { stop(); toast('Voice could not start.'); }
-};
+  try { rec.start(); btn.textContent = done ? 'Listening…' : 'Stop'; btn.classList.add('on'); } catch (e) { stop(); toast('Voice could not start.'); }
+}
+$('talk').onclick = () => listen($('talk'), $('q'), search);
+
+// ---------- Ask Murry ----------
+// Answers come from the murry-ask function, which reads Murry cloud as Jason. The chat is saved there too, so it follows him between computers.
+let chat = { id: null, log: [], state: '', wait: false }, draft = '';
+const TRIES = ['What should I do first today?', 'Who has gone quiet?', 'What did we say on my last call?'];
+function ask() {
+  return `<div class="chat"><div class="colh"><h2>Ask Murry</h2>${chat.log.length ? `<button class="sm sec" id="newChat"${chat.wait ? ' disabled' : ''}>New chat</button>` : ''}</div>
+    <p class="mut">Murry answers from your clients, calls, alerts and to-dos. It can't see your full work emails, text threads or calendar here. For those, ask Murry on your phone.</p>
+    ${chat.state === 'bad' ? '<p class="quiet">Couldn\'t load your last chat. You can still ask something new.</p>' : ''}
+    <div class="thread" id="chatLog" role="log" aria-live="polite">${chat.log.map(m => m.did ? `<div class="did">${esc(m.did)}</div>` : `<div class="bub ${m.role === 'user' ? 'me' : 'them'}">${esc(m.content)}</div>`).join('')}${chat.wait ? '<div class="bub them mut">Looking through Murry…</div>' : ''}</div>
+    ${!chat.log.length && /ready|bad/.test(chat.state) ? `<div class="tries">${TRIES.map(t => `<button class="sm sec" data-ask="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
+    <form id="askForm"><textarea id="askQ" rows="2" maxlength="4000" aria-label="Your question" placeholder="Ask about a client, a boat or a call, or say what to add to your to-dos">${esc(draft)}</textarea>${$('talk').hidden ? '' : '<button class="sec" type="button" id="askTalk">Talk</button>'}<button${chat.wait ? ' disabled' : ''}>Send</button></form></div>`;
+}
+const drawChat = () => { if (view.name === 'ask' && !$('q').value.trim()) { render(); $('askForm').scrollIntoView({ block: 'nearest' }); } };
+async function openChat() { // the latest chat, once per page load
+  if (chat.state) return; chat.state = 'loading';
+  const c = await sb.from('conversations').select('id').order('updated_at', { ascending: false }).limit(1).maybeSingle();
+  const m = c.data ? await sb.from('messages').select('role,content').eq('conversation_id', c.data.id).order('created_at', { ascending: false }).limit(50) : { data: [] };
+  if (chat.state !== 'loading' || chat.log.length) return; // he already asked something
+  chat.state = c.error || m.error ? 'bad' : 'ready';
+  if (chat.state === 'ready' && c.data) { chat.id = c.data.id; chat.log = m.data.reverse(); }
+  drawChat();
+}
+async function sendAsk(q) {
+  q = q.trim(); if (!q || chat.wait) return;
+  rec?.abort(); draft = ''; const mine = chat;
+  if (chat.state === 'loading') chat.state = 'ready';
+  chat.log.push({ role: 'user', content: q }); chat.wait = true; drawChat();
+  const { data, error } = await sb.functions.invoke('murry-ask', { body: { message: q, conversation_id: mine.id || undefined } });
+  mine.wait = false;
+  if (error || !data?.reply) {
+    const why = await error?.context?.json?.().then(x => x.error, () => '') || error?.message || 'no answer came back';
+    mine.log.pop(); draft = draft || q; toast("Murry couldn't answer: " + why + '. Your question is still in the box.');
+  } else {
+    mine.id = data.conversation_id; mine.log.push(...(data.actions || []).map(did => ({ did })), { role: 'assistant', content: data.reply });
+    if (!data.saved) toast('Answered, but this chat could not be saved for your other computers.');
+    if (data.actions?.length) load();
+  }
+  drawChat();
+}
+document.addEventListener('input', e => { if (e.target.id === 'askQ') draft = e.target.value; });
+document.addEventListener('keydown', e => { if (e.target.id === 'askQ' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendAsk(e.target.value); } });
+document.addEventListener('submit', e => { if (e.target.id === 'askForm') { e.preventDefault(); sendAsk($('askQ').value); } });
+document.addEventListener('click', e => {
+  if (e.target.id === 'askTalk') listen(e.target, $('askQ'));
+  if (e.target.id === 'newChat') { chat = { id: null, log: [], state: 'ready', wait: false }; draft = ''; drawChat(); }
+});
 
 // ---------- changes ----------
 let toastTimer;
@@ -326,7 +379,7 @@ const ACTS = {
 document.addEventListener('click', async e => {
   const a = e.target.closest('a.who');
   if (a) { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); return go(a.hash); }
-  const b = e.target.closest('[data-act],[data-go],[data-back],[data-more],[data-kind],[data-tier],[data-only],[data-task],[data-cut],[data-view]'); if (!b) return;
+  const b = e.target.closest('[data-act],[data-go],[data-back],[data-more],[data-kind],[data-tier],[data-only],[data-task],[data-cut],[data-ask],[data-view]'); if (!b) return;
   const d = b.dataset;
   if (d.back) return history.back();
   if (d.go) return go(d.go);
@@ -334,6 +387,7 @@ document.addEventListener('click', async e => {
   if (d.tier !== undefined) { tier = d.tier === tier ? '' : d.tier; more.pipe = 0; render(); $('main').querySelector(`[data-tier="${tier || d.tier || 'hot'}"]`)?.focus(); return; }
   if (d.only !== undefined) { only = d.only; more.handled = 0; render(); $('main').querySelector(`[data-only="${CSS.escape(only)}"]`)?.focus(); return; }
   if (d.task) return makeTodo(D.feed.find(r => String(r.id) === d.task), b);
+  if (d.ask) { go('#ask'); return sendAsk(d.ask); }
   if (d.cut) return cut(D.contacts.find(c => String(c.id) === d.cut), b);
   if (d.kind) { kind = d.kind; return render(); }
   if (d.more === 'done') { more.done = true; b.disabled = true; return refresh(); }
