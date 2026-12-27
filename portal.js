@@ -231,7 +231,8 @@ function route() {
   view = ['clients', 'client', 'alerts', 'todo', 'calls', 'health'].includes(name) ? { name, id: decodeURIComponent(id || '') } : { name: 'clients' };
   kind = 'all'; $('q').value = ''; render(); window.scrollTo(0, 0);
 }
-const go = h => { if (location.hash === h) route(); else location.hash = h; };
+// Switch at once: waiting for hashchange could wipe a search typed right after the click.
+const go = h => { if (location.hash !== h) history.pushState(null, '', h); route(); };
 window.addEventListener('hashchange', () => { if (!$('app').hidden) route(); });
 
 let typing;
