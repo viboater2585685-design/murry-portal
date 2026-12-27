@@ -69,6 +69,13 @@ export function dueBucket(due, now = new Date()) {
   return d < start ? 'over' : d < next ? 'today' : 'later';
 }
 
+/** Phone status shown in the menu on every page, from public.device_health. */
+export function healthState(d, now = Date.now()) {
+  if (!d) return ['warn', 'No phone check-in yet'];
+  const h = (now - new Date(d.updated_at)) / 36e5, n = d.problems?.length || 0;
+  return h > 3 ? ['warn', `Phone quiet ${Math.floor(h)} h`] : d.ok ? ['ok', 'Phone OK'] : ['bad', `Phone: ${n} problem${n === 1 ? '' : 's'}`];
+}
+
 /** Every word typed has to appear somewhere; phone numbers match on digits. */
 export function matches(q, ...fields) {
   const hay = norm(fields.flat().filter(Boolean).join(' ')), d = String(q).replace(/\D/g, '');
