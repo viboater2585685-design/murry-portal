@@ -115,11 +115,14 @@ export function tierOf(r, contact, callers) {
 /** Every alert, newest first, with its group, plus the counts for today and the last 7 days. */
 export function pipeline({ contacts, calls, feed }, now = Date.now()) {
   const find = finder(contacts), callers = new Set(calls.map(c => norm(c.contact_name)).filter(n => /\p{L}/u.test(n)));
-  const rows = feed.map(r => ({ r, c: find(r.title) })).filter(({ c }) => c?.review_status !== 'excluded' && c?.tags?.[0] !== 'personal')
-    .map(({ r, c }) => ({ r, c, tier: tierOf(r, c, callers) })).sort((a, b) => new Date(b.r.occurred_at) - new Date(a.r.occurred_at));
+  const all = feed.map(r => ({ r, c: find(r.title) })).filter(({ c }) => c?.review_status !== 'excluded').map(({ r, c }) => ({ r, c, tier: tierOf(r, c, callers) }))
+    .sort((a, b) => new Date(b.r.occurred_at) - new Date(a.r.occurred_at));
+  const rows = all.filter(({ c }) => c?.tags?.[0] !== 'personal'); // the phone keeps personal contacts out of the Pipeline
   const week = rows.filter(x => now - new Date(x.r.occurred_at) <= 7 * DAY), day = new Date(now).toDateString();
-  return { rows, week, today: rows.filter(x => new Date(x.r.occurred_at).toDateString() === day).length, count: Object.fromEntries(TIERS.map(([k]) => [k, week.filter(x => x.tier === k).length])) };
+  return { all, rows, week, today: rows.filter(x => new Date(x.r.occurred_at).toDateString() === day).length, count: Object.fromEntries(TIERS.map(([k]) => [k, week.filter(x => x.tier === k).length])) };
 }
+/** An alert still needs Jason while it is open, or once its snooze has run out. */
+export const waiting = (r, now = Date.now()) => r.status === 'open' || (r.status === 'snoozed' && new Date(r.snoozed_until || 0) <= now);
 export function initials(who) {
   const w = String(who ?? '').split(/[ ._@]+/).filter(x => /^\p{L}/u.test(x));
   return !w.length ? '#' : (w.length === 1 ? w[0].slice(0, 2).replace(/^./, c => c.toUpperCase()) : w[0][0].toUpperCase() + w[1][0].toUpperCase());
