@@ -17,11 +17,11 @@
 <div id="app" hidden>
 <header>
   <h1>Murry</h1>
-  <nav aria-label="Sections"><button data-view="clients">Clients</button><button data-view="pipeline">Pipeline</button><button data-view="alerts">Alerts<b id="nAlerts"></b></button><button data-view="todo">To do<b id="nTodo"></b></button><button data-view="calls">Calls</button><a href="/review.html">Lead review<b id="nReview"></b></a></nav>
+  <nav aria-label="Sections"><button data-view="clients">Clients</button><button data-view="pipeline">Pipeline</button><button data-view="alerts">Alerts<b id="nAlerts"></b></button><button data-view="todo">To do<b id="nTodo"></b></button><button data-view="calls">Calls</button><button data-view="ask">Ask Murry</button><a href="/review.html">Lead review<b id="nReview"></b></a></nav>
   <div class="right"><button id="health" class="pill" data-view="health">Phone</button><small id="fresh"></small><button class="sec sm" id="out">Sign out</button></div>
 </header>
 <div id="bad" class="banner" role="alert" hidden></div>
-<form id="ask" role="search"><label for="q">Search</label><input id="q" type="search" autocomplete="off" placeholder="A client, boat, phone number, or words from a call"><button id="talk" type="button" hidden>Talk</button></form>
+<form id="find" role="search"><label for="q">Search</label><input id="q" type="search" autocomplete="off" placeholder="A client, boat, phone number, or words from a call"><button id="talk" type="button" hidden>Talk</button></form>
 <main id="main" tabindex="-1"><p class="empty">Loading…</p></main>
 </div>
 <div id="toast" role="status" hidden></div>
