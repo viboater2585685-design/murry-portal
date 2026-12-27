@@ -28,12 +28,14 @@ td.st{font-size:.78rem;color:var(--mut);max-width:220px}.saved{color:var(--clien
 #app{display:flex;flex-direction:column;height:100vh}.wrap{flex:1;min-height:0}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px;padding:14px 28px;border-bottom:1px solid #223049;font-size:15px}.bar strong{font-size:22px}
 nav{display:flex;flex-wrap:wrap;gap:4px}nav a{padding:9px 14px;border-radius:8px;color:#b3c0ce;font-weight:500;text-decoration:none}nav a:hover{color:var(--fg)}nav a[aria-current]{background:#1b2a44;color:#fff;font-weight:600}
-#out{margin-left:auto;padding:5px 11px;border-radius:9px;border:1px solid #34486b;background:transparent;color:var(--fg);font:600 14px system-ui,sans-serif;cursor:pointer}.bar :focus-visible{outline:2px solid #9cc4ff;outline-offset:2px}
+nav b{margin-left:6px;color:#f7cd76;font-weight:600}
+.pill{margin-left:auto;padding:4px 11px;border-radius:99px;font-size:14px;font-weight:600;text-decoration:none;background:#1b2a44;color:#b3c0ce}.pill.ok{background:#143527;color:#5fd6a2}.pill.warn{background:#3a2f14;color:#f7cd76}.pill.bad{background:#46201d;color:#ff9a8f}
+#out{padding:5px 11px;border-radius:9px;border:1px solid #34486b;background:transparent;color:var(--fg);font:600 14px system-ui,sans-serif;cursor:pointer}.bar :focus-visible{outline:2px solid #9cc4ff;outline-offset:2px}
 [hidden]{display:none!important}
 </style></head><body>
 <div class="gate" id="gate" hidden><div><h1 style="color:var(--fg)">Lead review</h1><p>Sign in on the Murry portal first.</p><a href="/">Sign in</a></div></div>
 <div id="app" hidden>
-<div class="bar"><strong>Murry</strong><nav aria-label="Sections"><a href="/#clients">Clients</a><a href="/#alerts">Alerts</a><a href="/#todo">To do</a><a href="/#calls">Calls</a><a href="/review.html" aria-current="page">Lead review</a><a href="/#health">Phone health</a></nav><button id="out">Sign out</button></div>
+<div class="bar"><strong>Murry</strong><nav aria-label="Sections"><a href="/#clients">Clients</a><a href="/#alerts">Alerts<b id="nAlerts"></b></a><a href="/#todo">To do<b id="nTodo"></b></a><a href="/#calls">Calls</a><a href="/review.html" aria-current="page">Lead review<b id="nReview"></b></a></nav><a id="health" class="pill" href="/#health">Phone</a><button id="out">Sign out</button></div>
 <header>
   <h1>Lead review</h1>
   <div class="tabs" id="tabs"></div>
@@ -51,6 +53,7 @@ nav{display:flex;flex-wrap:wrap;gap:4px}nav a{padding:9px 14px;border-radius:8px
 </div>
 <script type="module">
 import { createClient } from '/vendor/supabase-2.105.0.js';
+import { hiddenNames, isHidden, healthState } from '/board.js';
 const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
   { auth: { experimental: { passkey: true }, persistSession: true } });
 const $ = id => document.getElementById(id);
@@ -110,9 +113,24 @@ function rowHtml(r) {
     <td class="st">${status(r)}</td></tr>`;
 }
 
+// The tab, filters, search and sort last until this browser tab is closed.
+const VIEW = 'murry_review_view', FILTERS = ['q', 'kind', 'who', 'state'];
+function remember() {
+  try { sessionStorage.setItem(VIEW, JSON.stringify({ tab, sortKey, sortDir, nameless: $('nameless').checked, ...Object.fromEntries(FILTERS.map(id => [id, $(id).value])) })); } catch (e) {}
+}
+function restore() {
+  let v; try { v = JSON.parse(sessionStorage.getItem(VIEW)); } catch (e) {}
+  if (!v) return;
+  if (SECTIONS.some(([k]) => k === v.tab)) tab = v.tab;
+  sortKey = v.sortKey || sortKey; sortDir = v.sortDir || sortDir; $('nameless').checked = !!v.nameless;
+  for (const id of ['kind', 'who']) if (v[id]) $(id).add(new Option(v[id], v[id])); // the real list is drawn once the leads arrive
+  for (const id of FILTERS) if (v[id]) $(id).value = v[id];
+}
+
 function render() {
-  const q = $('q').value.trim().toLowerCase(), qd = digits(q), kind = $('kind').value, who = $('who').value, st = $('state').value, nl = $('nameless').checked;
-  const inTab = rows.filter(r => tab === 'all' || r.section === tab);
+  const q = $('q').value.trim().toLowerCase(), qd = digits(q), who = $('who').value, st = $('state').value, nl = $('nameless').checked;
+  const inTab = rows.filter(r => tab === 'all' || r.section === tab), kinds = [...new Set(inTab.map(r => r.kind))].sort();
+  const kind = kinds.includes($('kind').value) ? $('kind').value : ''; // a kind this tab doesn't have would hide everything
   const shown = inTab.filter(r => (!kind || r.kind === kind) && (!who || assignee(r) === who)
     && (st === 'all' || (st === 'open' ? !r.decided_at : !!r.decided_at))
     && (!nl || nameless(r))
@@ -123,10 +141,11 @@ function render() {
   const open = rows.filter(r => !r.decided_at).length, wait = rows.filter(r => r.decided_at && !r.applied_at).length;
   $('stat').textContent = `${shown.length} shown · ${open} undecided · ${wait} waiting for phone`;
   $('tabs').innerHTML = SECTIONS.map(([k, t]) => `<button class="tab${tab === k ? ' on' : ''}" data-tab="${k}">${t}<b>${rows.filter(r => (k === 'all' || r.section === k) && !r.decided_at).length}</b></button>`).join('');
-  const kinds = [...new Set(inTab.map(r => r.kind))].sort();
+  $('nReview').textContent = open || '';
   $('kind').innerHTML = '<option value="">All kinds</option>' + kinds.map(k => `<option${k === kind ? ' selected' : ''}>${esc(k)}</option>`).join('');
   const names = [...new Set([...inTab.map(assignee).filter(Boolean), ...(who ? [who] : [])])].sort();
   $('who').innerHTML = '<option value="">Assigned to anyone</option>' + names.map(n => `<option value="${esc(n)}"${n === who ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  remember();
 }
 
 async function load() {
@@ -136,6 +155,25 @@ async function load() {
     if (error) { $('stat').textContent = 'Could not load: ' + error.message; return; }
     out.push(...data); if (data.length < 1000) break; from += 1000; }
   rows = out; render();
+}
+
+// The same counts and phone status the other pages show in the menu.
+async function loadMenu() {
+  const names = async (table, col, field, value) => {
+    const out = [];
+    for (let from = 0; ; from += 1000) { const { data, error } = await sb.from(table).select(col).eq(field, value).order('id').range(from, from + 999);
+      if (error) throw error; out.push(...data); if (data.length < 1000) return out; }
+  };
+  try {
+    const [excluded, feed, inquiries, followUps, tasks, phone] = await Promise.all([names('contacts', 'name,review_status', 'review_status', 'excluded'), names('feed_events', 'title', 'status', 'open'),
+      names('inquiries', 'name', 'status', 'open'), names('follow_ups', 'contact_name', 'status', 'open'), names('tasks', 'contact_name', 'status', 'open'),
+      sb.from('device_health').select('*').eq('external_key', 'phone').maybeSingle()]);
+    if (phone.error) throw phone.error;
+    const hidden = hiddenNames(excluded), n = (list, k) => list.filter(r => !isHidden(hidden, r[k])).length;
+    $('nAlerts').textContent = n(feed, 'title') + n(inquiries, 'name') || ''; $('nTodo').textContent = n(followUps, 'contact_name') + n(tasks, 'contact_name') || '';
+    const [c, t] = healthState(phone.data); $('health').className = 'pill ' + c; $('health').textContent = t;
+  } catch (e) { $('health').className = 'pill warn'; $('health').textContent = "Couldn't refresh menu"; $('health').title = e.message || String(e); return; }
+  $('health').title = '';
 }
 
 // Every change saves at once; the phone applies it within about a minute.
@@ -164,13 +202,13 @@ document.addEventListener('click', e => {
 ['q','kind','who','state','nameless'].forEach(id => $(id).addEventListener('input', render));
 
 // 'local' only: the default signs out every device, the phone included.
-$('out').onclick = async () => { await sb.auth.signOut({ scope: 'local' }); location.href = '/'; };
+$('out').onclick = async () => { try { sessionStorage.removeItem(VIEW); } catch (e) {} await sb.auth.signOut({ scope: 'local' }); location.href = '/'; };
 
 const { data: { session } } = await sb.auth.getSession();
 if (!session) { $('gate').hidden = false; }
 else {
   const { data: owner } = await sb.rpc('is_owner');
   if (owner !== true) { $('gate').hidden = false; }
-  else { $('app').hidden = false; await load(); setInterval(load, 30000); }
+  else { $('app').hidden = false; restore(); loadMenu(); setInterval(loadMenu, 60000); await load(); setInterval(load, 30000); }
 }
 </script></body></html>

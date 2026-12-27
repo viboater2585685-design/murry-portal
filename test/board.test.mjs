@@ -1,7 +1,7 @@
 // node --test test/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFiles, boardOrder, mentions, hiddenNames, isHidden, dueBucket, matches } from '../board.js';
+import { buildFiles, boardOrder, mentions, hiddenNames, isHidden, dueBucket, matches, healthState } from '../board.js';
 const now = Date.parse('2027-01-05T18:00:00Z'), ago = d => new Date(now - d * 864e5).toISOString();
 const con = (name, tag, x = {}) => ({ name, tags: tag ? [tag] : [], review_status: 'approved', ...x });
 const data = x => ({ contacts: [], calls: [], feed: [], followUps: [], tasks: [], ...x });
@@ -44,4 +44,10 @@ test('due buckets and search', () => {
   const n = new Date(2027, 0, 5, 15);
   assert.equal(dueBucket(new Date(2027, 0, 5, 8), n), 'today'); assert.equal(dueBucket(new Date(2027, 0, 4, 23), n), 'over'); assert.equal(dueBucket(new Date(2027, 0, 6), n), 'later'); assert.equal(dueBucket(null, n), 'none');
   assert.ok(matches('360-555', '3605550101')); assert.ok(matches('sabre pat', 'Pat Doe', ['Sabre 48'])); assert.ok(!matches('sabre pat', 'Pat Doe'));
+});
+test('phone status goes amber when quiet and red on problems', () => {
+  assert.deepEqual(healthState(null, now), ['warn', 'No phone check-in yet']);
+  assert.deepEqual(healthState({ updated_at: ago(0), ok: true, problems: [] }, now), ['ok', 'Phone OK']);
+  assert.deepEqual(healthState({ updated_at: ago(0), ok: false, problems: ['x'] }, now), ['bad', 'Phone: 1 problem']);
+  assert.deepEqual(healthState({ updated_at: ago(1), ok: true, problems: [] }, now), ['warn', 'Phone quiet 24 h']);
 });

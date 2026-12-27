@@ -1,5 +1,5 @@
 import { createClient } from '/vendor/supabase-2.105.0.js';
-import { GROUPS, TAGS, tagLabel, buildFiles, boardOrder, byDue, hiddenNames, isHidden, dueBucket, matches, norm } from '/board.js';
+import { GROUPS, TAGS, tagLabel, buildFiles, boardOrder, byDue, hiddenNames, isHidden, dueBucket, matches, norm, healthState } from '/board.js';
 const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
   { auth: { experimental: { passkey: true }, detectSessionInUrl: true, persistSession: true } });
 const $ = id => document.getElementById(id);
@@ -95,7 +95,7 @@ async function load() {
     const hidden = hiddenNames(contacts), ok = (r, k) => !isHidden(hidden, r[k]);
     D = { contacts: contacts.filter(r => ok(r, 'name')), calls: calls.filter(r => ok(r, 'contact_name')), feed: feed.filter(r => ok(r, 'title')), followUps: followUps.filter(r => ok(r, 'contact_name')),
       tasks: tasks.filter(r => ok(r, 'contact_name')), inquiries: inquiries.filter(r => ok(r, 'name')), review, health, errors, at: Date.now() };
-    D.files = buildFiles(D); D.todo = [...D.followUps.map(r => ({ table: 'follow_ups', r })), ...D.tasks.map(r => ({ table: 'tasks', r }))].sort(byDue);
+    D.files = buildFiles(D); D.byName = new Map(D.files.map(f => [f.key, f])); D.todo = [...D.followUps.map(r => ({ table: 'follow_ups', r })), ...D.tasks.map(r => ({ table: 'tasks', r }))].sort(byDue);
     $('bad').hidden = true;
     render(true);
   } catch (e) {
@@ -119,13 +119,15 @@ function render(background) {
   $('main').innerHTML = q ? searchView(q) : ({ clients: board, client: file, alerts, todo, calls, health })[view.name]();
 }
 const file1 = f => `#client/${encodeURIComponent(f.c.external_key || f.c.id)}`;
+// A name anywhere opens that client's file, except inside that same file.
+const who1 = name => { const f = D.byName.get(norm(name)); return f && !(view.name === 'client' && file1(f) === location.hash) ? `<a class="who" href="${esc(file1(f))}">${esc(name)}</a>` : esc(name); };
 const boat = f => (f.c.boats || []).join(', ') || f.c.boat_interest || '';
 const last = f => f.last ? `${f.last.type === 'call' ? 'Call' : KIND[f.last.type] || 'Alert'} ${day(f.last.at)}` : 'No contact in Murry yet';
 const KIND = { call: 'Call', text: 'Text', whatsapp: 'WhatsApp', email: 'Email', bys: 'BYS email', contract: 'Contract', voicemail: 'Voicemail', web: 'Website', other: 'Alert' };
 
 function todoRow({ table, r }, who) {
   const b = dueBucket(r.due_at);
-  return `<div class="td"><input type="checkbox" aria-label="Done: ${esc(r.title)}" data-act="done" data-t="${table}" data-id="${r.id}"><span>${esc(r.title)}${who && r.contact_name ? `<br><small>${esc(r.contact_name)}</small>` : ''}</span>
+  return `<div class="td"><input type="checkbox" aria-label="Done: ${esc(r.title)}" data-act="done" data-t="${table}" data-id="${r.id}"><span>${esc(r.title)}${who && r.contact_name ? `<br><small>${who1(r.contact_name)}</small>` : ''}</span>
     <span class="when ${b}">${b === 'over' ? 'Overdue ' : ''}${b === 'today' ? 'Today' : r.due_at ? day(r.due_at) : esc(r.due_text)}</span>
     ${r.notes ? `<details><summary>Notes</summary><div class="pre mut">${esc(r.notes)}</div></details>` : ''}</div>`;
 }
@@ -147,9 +149,9 @@ function callBody(r) {
 }
 const mins = r => r.duration_sec ? `, ${Math.max(1, Math.round(r.duration_sec / 60))} min` : '';
 function event(x, name) {
-  if (x.type === 'call') return `<div class="ev"><div class="k"><strong>Call</strong>${day(x.at)}</div><div><strong>${esc(name || x.r.contact_name)}${mins(x.r)}</strong>${callBody(x.r)}</div></div>`;
+  if (x.type === 'call') return `<div class="ev"><div class="k"><strong>Call</strong>${day(x.at)}</div><div><strong>${who1(name || x.r.contact_name)}${mins(x.r)}</strong>${callBody(x.r)}</div></div>`;
   const r = x.r;
-  return `<div class="ev"><div class="k"><strong class="t-${esc(x.type)}">${esc(KIND[x.type] || x.type)}</strong>${day(x.at)}</div><div><strong>${esc(r.title)}</strong><div class="pre">${esc(r.body)}</div>
+  return `<div class="ev"><div class="k"><strong class="t-${esc(x.type)}">${esc(KIND[x.type] || x.type)}</strong>${day(x.at)}</div><div><strong>${who1(r.title)}</strong><div class="pre">${esc(r.body)}</div>
     ${r.status === 'open' ? `<div class="acts"><button class="sm" data-act="done" data-t="feed_events" data-id="${r.id}">Done</button><button class="sm sec" data-act="snooze" data-t="feed_events" data-id="${r.id}">Snooze a day</button></div>` : ''}</div></div>`;
 }
 function file() {
@@ -158,7 +160,7 @@ function file() {
   const kinds = [...new Set(f.log.map(x => x.type))], log = f.log.filter(x => kind === 'all' || x.type === kind);
   const phones = f.c.phones?.length ? f.c.phones : [f.c.phone].filter(Boolean), mails = f.c.emails?.length ? f.c.emails : [f.c.email].filter(Boolean);
   const tags = TAGS.some(([k]) => k === f.tag) ? TAGS : [[f.tag, tagLabel(f.tag)], ...TAGS];
-  return `<button class="sec" data-go="#clients">Back to clients</button><div class="fh"><h1>${esc(f.c.name)}</h1><p>${esc(boat(f) || 'No boat noted')}</p></div>
+  return `${history.state?.from ? '<button class="sec" data-back="1">Back</button>' : '<button class="sec" data-go="#clients">Back to clients</button>'}<div class="fh"><h1>${esc(f.c.name)}</h1><p>${esc(boat(f) || 'No boat noted')}</p></div>
   <div class="file"><section class="panel"><h2>Conversations</h2>${kinds.length > 1 ? `<div class="acts">${['all', ...kinds].map(k => `<button class="sm ${k === kind ? '' : 'sec'}" aria-pressed="${k === kind}" data-kind="${esc(k)}">${k === 'all' ? 'All' : esc(KIND[k] || k)}</button>`).join('')}</div>` : ''}
     ${log.map(x => event(x)).join('') || '<p class="empty">Nothing recorded yet.</p>'}</section>
   <aside><section class="panel"><h2>To do</h2>${f.todo.map(t => todoRow(t)).join('') || '<p class="empty">Nothing open.</p>'}${addForm(f.c.name)}</section>
@@ -172,7 +174,7 @@ const addForm = who => `<form class="add" id="add"><input name="title" aria-labe
 
 function alerts() {
   const open = D.feed.filter(r => r.status === 'open');
-  return `<div class="stack">${D.inquiries.length ? `<section class="panel"><h2>Website inquiries</h2>${D.inquiries.map(r => `<div class="ev"><div class="k"><strong>Website</strong>${day(r.created_at)}</div><div><strong>${esc(r.name)}</strong><small>${esc([r.phone, r.email, r.boat].filter(Boolean).join(' · '))}</small><div class="pre">${esc(r.message)}</div>
+  return `<div class="stack">${D.inquiries.length ? `<section class="panel"><h2>Website inquiries</h2>${D.inquiries.map(r => `<div class="ev"><div class="k"><strong>Website</strong>${day(r.created_at)}</div><div><strong>${who1(r.name)}</strong> <small>${esc([r.phone, r.email, r.boat].filter(Boolean).join(' · '))}</small><div class="pre">${esc(r.message)}</div>
     <div class="acts"><button class="sm" data-act="handled" data-t="inquiries" data-id="${r.id}">Handled</button></div></div></div>`).join('')}</section>` : ''}
     <section class="panel"><h2>Open alerts</h2>${open.map(r => event({ type: r.kind, at: r.occurred_at, r })).join('') || '<p class="empty">Nothing waiting.</p>'}</section></div>`;
 }
@@ -197,14 +199,9 @@ function searchView(q) {
 }
 
 // Murry's hourly health check (public.device_health) and its automatic error log (public.app_errors).
-function healthState() {
-  const d = D.health; if (!d) return ['warn', 'No phone check-in yet'];
-  const h = (Date.now() - new Date(d.updated_at)) / 36e5;
-  return h > 3 ? ['warn', `Phone quiet ${Math.floor(h)} h`] : d.ok ? ['ok', 'Phone OK'] : ['bad', `Phone: ${d.problems.length} problem${d.problems.length === 1 ? '' : 's'}`];
-}
-function healthPill() { const [c, t] = healthState(); $('health').className = 'pill ' + c; $('health').textContent = t; }
+function healthPill() { const [c, t] = healthState(D.health); $('health').className = 'pill ' + c; $('health').textContent = t; }
 function health() {
-  const d = D.health, [c, t] = healthState(), k = d?.checks || {}, yes = (v, n) => `<li>${v ? 'OK' : '<span class="quiet">Off</span>'}: ${n}</li>`;
+  const d = D.health, [c, t] = healthState(d), k = d?.checks || {}, yes = (v, n) => `<li>${v ? 'OK' : '<span class="quiet">Off</span>'}: ${n}</li>`;
   const broken = D.errors.filter(r => !r.fixed_by_murry), fixed = D.errors.filter(r => r.fixed_by_murry);
   return `<div class="stack"><section class="panel"><h2>Murry on the phone</h2><p><span class="pill ${c}">${t}</span></p>${d ? `<p class="mut">${esc(d.app_version)}, checked ${when(d.updated_at)}</p>
     ${d.problems?.length ? `<ul>${d.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}<ul>${yes(k.service_running, 'Background service')}${yes(k.wake_running, 'Hey Murray')}${yes(k.cloud_signed_in, 'Cloud sync')}${yes(k.exact_alarms, `Alarms (${Number(k.alarms_pending) || 0} set)`)}${yes(k.notification_listener, 'Message reader')}${yes(!(k.missing_permissions || []).length, 'Permissions')}</ul>
@@ -229,16 +226,18 @@ document.addEventListener('toggle', async e => {
 function route() {
   const [name, id] = location.hash.slice(1).split('/');
   view = ['clients', 'client', 'alerts', 'todo', 'calls', 'health'].includes(name) ? { name, id: decodeURIComponent(id || '') } : { name: 'clients' };
-  kind = 'all'; $('q').value = ''; render(); window.scrollTo(0, 0);
+  const s = history.state || {}; // the search and scroll position this screen was left with
+  kind = 'all'; $('q').value = s.q || ''; s.q ? search() : render(); window.scrollTo(0, s.y || 0);
 }
 // Switch at once: waiting for hashchange could wipe a search typed right after the click.
-const go = h => { if (location.hash !== h) history.pushState(null, '', h); route(); };
+const keep = x => history.replaceState({ ...history.state, ...x }, '');
+const go = h => { if (location.hash !== h) { keep({ y: window.scrollY }); history.pushState({ from: true }, '', h); } else keep({ q: '', y: 0 }); route(); };
 window.addEventListener('hashchange', () => { if (!$('app').hidden) route(); });
 
 let typing;
 function search() {
   render(); clearTimeout(typing);
-  const q = $('q').value.trim(); if (q.length < 3) { callHits = { q, ids: new Set() }; render(); return; }
+  const q = $('q').value.trim(); keep({ q }); if (q.length < 3) { callHits = { q, ids: new Set() }; render(); return; }
   typing = setTimeout(async () => { // transcripts stay in the cloud, so they are searched there
     let r = sb.from('calls').select('id').limit(200);
     for (const w of norm(q).split(' ')) r = r.ilike('transcript', `%${w.replace(/[\\%_]/g, '\\$&')}%`);
@@ -284,8 +283,11 @@ const ACTS = {
   resolved: () => [{ resolved: true }, 'Marked resolved', { resolved: false }],
 };
 document.addEventListener('click', async e => {
-  const b = e.target.closest('[data-act],[data-go],[data-more],[data-kind],[data-view]'); if (!b) return;
+  const a = e.target.closest('a.who');
+  if (a) { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); return go(a.hash); }
+  const b = e.target.closest('[data-act],[data-go],[data-back],[data-more],[data-kind],[data-view]'); if (!b) return;
   const d = b.dataset;
+  if (d.back) return history.back();
   if (d.go) return go(d.go);
   if (d.view) return go('#' + d.view);
   if (d.kind) { kind = d.kind; return render(); }
