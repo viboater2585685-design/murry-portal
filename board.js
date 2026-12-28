@@ -4,6 +4,8 @@ export const TAGS = [['hot', 'Hot'], ['client', 'Client'], ['lead', 'Lead'], ['p
   ['staff', 'BYS staff'], ['broker', 'Broker'], ['vendor', 'Vendor'], ['surveyor', 'Surveyor'], ['personal', 'Personal']];
 export const tagLabel = t => (TAGS.find(([k]) => k === t) || [t, String(t || 'No tag').replace(/_/g, ' ')])[1];
 const BOARD = new Set(['hot', 'client', 'lead', 'prospect', 'owner']);
+/** The deal is done: off the board and never going quiet, but still in Murry with all their history. */
+export const isPast = f => f.tag === 'past_client' || f.tag === 'past_owner';
 const DAY = 864e5;
 
 export const norm = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
