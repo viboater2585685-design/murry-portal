@@ -27,7 +27,7 @@ article.client{border-radius:14px;border:1px solid var(--edge);background:var(--
 .open .r{display:flex;justify-content:space-between;gap:12px}.open strong{font-size:17px}.open small{display:block}.open .r small{flex:none}
 .quiet{color:var(--warn)!important}
 .todo{padding:4px 18px 8px}
-.td{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:11px;padding:7px 0;font-size:14px;align-items:start}.td input{width:20px;height:20px;margin:0;accent-color:var(--acc);cursor:pointer}
+.td{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:11px;padding:7px 0;font-size:14px;align-items:start}.td>input{width:20px;height:20px;margin:0;accent-color:var(--acc);cursor:pointer}
 .td .when{color:var(--mut);font-weight:600;text-align:right}.td .over{color:var(--hot)}.td .today{color:var(--warn)}.td details{grid-column:2/4}
 summary{cursor:pointer;color:var(--link)}.pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .panel{padding:16px 20px;border-radius:14px;background:var(--panel)}.panel>h2{font-size:18px;margin-bottom:8px}
@@ -56,6 +56,7 @@ a.who{color:inherit;text-decoration:underline;text-decoration-color:var(--edge);
 .colh button{margin-left:auto}.pp .colh{margin-bottom:6px}
 .pr{display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px;padding:14px 0 14px 14px;margin-top:10px;border-left:4px solid var(--c)}.pr .r{display:flex;justify-content:space-between;gap:12px}.pr .r small{flex:none}.pr .acts{align-items:center}
 .av{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--t);font-weight:600}.tier{margin-right:6px;color:var(--t);font-weight:600}
+form.edit{display:grid;gap:8px;margin-top:8px}form.edit label{font-size:13px;color:var(--mut);display:grid;gap:3px}form.edit .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .waiting{margin-bottom:24px}.from{margin-top:8px}.from strong{display:block}
 #boat{display:flex;gap:8px;align-items:center}#boat button{flex:none}#boat input{padding:6px 8px}.cut{margin-top:14px}.cut p{margin:6px 0 10px}
 /* Ask Murry */
