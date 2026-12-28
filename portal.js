@@ -1,5 +1,5 @@
 import { createClient } from '/vendor/supabase-2.105.0.js';
-import { GROUPS, TAGS, tagLabel, buildFiles, boardOrder, byDue, hiddenNames, isHidden, dueBucket, matches, norm, healthState, finder, pipeline, TIERS, alertText, initials, ago, waiting } from '/board.js';
+import { GROUPS, TAGS, tagLabel, buildFiles, boardOrder, byDue, hiddenNames, isHidden, dueBucket, matches, norm, healthState, finder, pipeline, isPast, TIERS, alertText, initials, ago, waiting } from '/board.js';
 const sb = createClient('https://uaqkbkzxefmiqxolkhwn.supabase.co', 'sb_publishable_aXUUSwUk429T6_Vok2aIiQ_yRU64Q_U',
   { auth: { experimental: { passkey: true }, detectSessionInUrl: true, persistSession: true } });
 const $ = id => document.getElementById(id);
@@ -146,21 +146,26 @@ function editForm(t, r) {
     <div class="two">${t === 'items' ? '' : `<label>Who<input name="who" value="${esc(r.contact_name)}" maxlength="200"></label>`}<label>Due<input name="due" type="date" value="${at}"></label></div>
     <label>Notes<textarea name="notes" rows="3" maxlength="8000">${esc(r.notes)}</textarea></label><div class="acts"><button class="sm">Save</button><button class="sm sec" type="button" data-cancel="1">Cancel</button></div></form>`;
 }
+const statusPick = (f, id) => {
+  const tags = TAGS.some(([k]) => k === f.tag) ? TAGS : [[f.tag, tagLabel(f.tag)], ...TAGS];
+  return `<select ${id ? `id="${id}"` : `aria-label="Status of ${esc(f.c.name)}"`} data-contact="${esc(f.c.id)}">${tags.map(([k, l]) => `<option value="${esc(k)}"${k === f.tag ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+};
 function clientCard(f) {
   const stale = f.group === 'active' && f.quiet !== null && f.quiet > 14;
-  return `<article class="client"><button class="open" data-go="${esc(file1(f))}"><span class="r"><strong>${esc(f.c.name)}</strong><small>${esc(tagLabel(f.tag))}</small></span>
-    <small>${esc(boat(f) || 'No boat noted')}</small><small class="${stale ? 'quiet' : ''}">${esc(last(f))}${stale ? `, quiet ${f.quiet} days` : ''}</small></button>
+  return `<article class="client"><button class="open" data-go="${esc(file1(f))}"><strong>${esc(f.c.name)}</strong>
+    <small>${esc(boat(f) || 'No boat noted')}</small><small class="${stale ? 'quiet' : ''}">${esc(last(f))}${stale ? `, quiet ${f.quiet} days` : ''}</small></button><label class="status">Status ${statusPick(f)}</label>
     ${f.todo.length ? `<div class="todo">${f.todo.slice(0, 4).map(t => todoRow(t)).join('')}${f.todo.length > 4 ? `<small>and ${f.todo.length - 4} more in the file</small>` : ''}</div>` : ''}</article>`;
 }
 const reviewRow = c => `<div class="ev"><div class="k">${c.suggested_tag ? `<strong>${esc(tagLabel(c.suggested_tag))}</strong>suggested` : ''}</div><div><strong>${esc(c.name)}</strong> <small>${esc([c.phone && phone(c.phone), c.email, c.suggested_boat].filter(Boolean).join(' · '))}</small>
   <div class="acts"><button class="sm" data-act="approve" data-t="contacts" data-id="${esc(c.id)}">Approve</button><button class="sm sec" data-act="exclude" data-t="contacts" data-id="${esc(c.id)}">Exclude</button></div></div></div>`;
 function board() {
-  const pending = D.contacts.filter(c => c.review_status === 'pending');
+  const pending = D.contacts.filter(c => c.review_status === 'pending'), past = D.files.filter(isPast).sort(boardOrder);
   return `${pending.length ? `<section class="panel waiting"><h2>Contacts to review</h2>${pending.map(reviewRow).join('')}</section>` : ''}<div class="cols">${GROUPS.map(([g, name]) => {
     const fs = D.files.filter(f => f.group === g).sort(boardOrder), n = more[g] ? fs.length : 12;
     const stale = g === 'active' ? fs.filter(f => f.quiet > 14).length : 0;
     return `<section class="col"><div class="colh"><h2>${name}</h2><span class="mut">${fs.length}</span><span>${stale ? stale + ' going quiet' : ''}</span></div>
-      ${fs.slice(0, n).map(clientCard).join('') || '<p class="empty">Nobody here.</p>'}${fs.length > n ? `<button class="sec" data-more="${g}">Show all ${fs.length}</button>` : ''}</section>`; }).join('')}</div>`;
+      ${fs.slice(0, n).map(clientCard).join('') || '<p class="empty">Nobody here.</p>'}${fs.length > n ? `<button class="sec" data-more="${g}">Show all ${fs.length}</button>` : ''}</section>`; }).join('')}</div>
+  ${past.length ? `<section class="past"><button class="sec" data-more="past">${more.past ? 'Hide' : 'Show'} past clients and owners (${past.length})</button>${more.past ? `<div class="cols">${past.map(clientCard).join('')}</div>` : ''}</section>` : ''}`;
 }
 function callBody(r) {
   return `<div class="pre">${esc(r.summary)}</div><details data-call="${r.id}"><summary>Read the conversation</summary><div>${cache.get(r.id) || 'Loading…'}</div></details>`;
@@ -177,13 +182,12 @@ function file() {
   if (!f) return '<p class="empty">That client is not in Murry any more.</p><button class="sec" data-go="#clients">Back to clients</button>';
   const kinds = [...new Set(f.log.map(x => x.type))], log = f.log.filter(x => kind === 'all' || x.type === kind);
   const phones = f.c.phones?.length ? f.c.phones : [f.c.phone].filter(Boolean), mails = f.c.emails?.length ? f.c.emails : [f.c.email].filter(Boolean);
-  const tags = TAGS.some(([k]) => k === f.tag) ? TAGS : [[f.tag, tagLabel(f.tag)], ...TAGS];
   return `${history.state?.from ? '<button class="sec" data-back="1">Back</button>' : '<button class="sec" data-go="#clients">Back to clients</button>'}<div class="fh"><h1>${esc(f.c.name)}</h1><p>${esc(boat(f) || 'No boat noted')}</p></div>
   <div class="file"><section class="panel"><h2>Conversations</h2>${kinds.length > 1 ? `<div class="acts">${['all', ...kinds].map(k => `<button class="sm ${k === kind ? '' : 'sec'}" aria-pressed="${k === kind}" data-kind="${esc(k)}">${k === 'all' ? 'All' : esc(KIND[k] || k)}</button>`).join('')}</div>` : ''}
     ${log.map(x => event(x)).join('') || '<p class="empty">Nothing recorded yet.</p>'}</section>
   <aside><section class="panel"><h2>To do</h2>${f.todo.map(t => todoRow(t)).join('') || '<p class="empty">Nothing open.</p>'}${addForm(f.c.name)}</section>
     <section class="panel"><h2>Details</h2><dl><dt>Phone</dt><dd>${phones.map(p => `<a href="tel:${esc(p)}">${esc(phone(p))}</a>`).join('<br>') || 'None'}</dd><dt>Email</dt><dd>${mails.map(m => `<a href="mailto:${esc(m)}">${esc(m)}</a>`).join('<br>') || 'None'}</dd>
-      <dt><label for="boatIn">Boat</label></dt><dd><form id="boat" data-id="${esc(f.c.id)}"><input id="boatIn" name="boat" value="${esc(boat(f))}" placeholder="The boat they own or want" maxlength="200"><button class="sm sec">Save</button></form></dd><dt><label for="tag">Tag</label></dt><dd><select id="tag" data-contact="${esc(f.c.id)}">${tags.map(([k, l]) => `<option value="${esc(k)}"${k === f.tag ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></dd>
+      <dt><label for="boatIn">Boat</label></dt><dd><form id="boat" data-id="${esc(f.c.id)}"><input id="boatIn" name="boat" value="${esc(boat(f))}" placeholder="The boat they own or want" maxlength="200"><button class="sm sec">Save</button></form></dd><dt><label for="tag">Status</label></dt><dd>${statusPick(f, 'tag')}</dd>
       ${f.c.notes ? `<dt>Notes</dt><dd class="pre">${esc(f.c.notes)}</dd>` : ''}</dl>
       <details class="cut"><summary>Exclude from Murry</summary><p class="mut">Murry stops capturing them, and your phone deletes the alerts, messages and call notes it has from them.</p><button class="sm sec" data-cut="${esc(f.c.id)}">Exclude ${esc(f.c.name)}</button></details></section></aside></div>`;
 }
@@ -410,6 +414,7 @@ document.addEventListener('click', async e => {
   if (d.cancel) return render();
   if (d.cut) return cut(D.contacts.find(c => String(c.id) === d.cut), b);
   if (d.kind) { kind = d.kind; return render(); }
+  if (d.more === 'past') { more.past = !more.past; return render(); }
   if (d.more === 'done') { more.done = true; b.disabled = true; return refresh(); }
   if (d.more) { more[d.more] = d.more === 'handled' ? (more.handled || 0) + 25 : d.more === 'calls' || d.more === 'touches' ? (more[d.more] || 50) + 50 : d.more === 'pipe' ? (more.pipe || 25) + 25 : true; return render(); }
   const [patch, text, back] = ACTS[d.act](d.t, d.t === 'feed_events' ? D.feed.find(r => String(r.id) === d.id) : D.finished.find(x => x.table === d.t && String(x.r.id) === d.id)?.r);

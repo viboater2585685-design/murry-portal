@@ -1,7 +1,7 @@
 // node --test test/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFiles, boardOrder, mentions, hiddenNames, isHidden, dueBucket, matches, healthState, finder, pipeline, alertText, initials, waiting } from '../board.js';
+import { buildFiles, boardOrder, mentions, hiddenNames, isHidden, dueBucket, matches, healthState, finder, pipeline, isPast, alertText, initials, waiting } from '../board.js';
 const now = Date.parse('2027-01-05T18:00:00Z'), ago = d => new Date(now - d * 864e5).toISOString();
 const con = (name, tag, x = {}) => ({ name, tags: tag ? [tag] : [], review_status: 'approved', ...x });
 const data = x => ({ contacts: [], calls: [], feed: [], followUps: [], tasks: [], ...x });
@@ -16,6 +16,10 @@ test('groups follow tag, recent contact and open work', () => {
   assert.equal(one({ contacts: [con('Pat Doe', 'owner')], tasks: [{ contact_name: 'Pat Doe' }] }).group, 'solid');
   assert.equal(one({ contacts: [con('Pat Doe', 'vendor')] }).group, null);
   assert.equal(one({ contacts: [con('Pat Doe', '')] }).group, null);
+});
+test('a past client leaves the board but keeps the file and history', () => {
+  const f = one({ contacts: [con('Pat Doe', 'past_client')], calls: [{ contact_name: 'Pat Doe', started_at: ago(109) }] });
+  assert.equal(f.group, null); assert.ok(isPast(f)); assert.equal(f.log.length, 1); assert.ok(!isPast(one({ contacts: [con('Pat Doe', 'client')] })));
 });
 test('pending and excluded contacts get no file', () => {
   assert.equal(buildFiles(data({ contacts: [con('A B', 'lead', { review_status: 'pending' }), con('C D', '', { review_status: 'excluded' })] }), now).length, 0);
