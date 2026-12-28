@@ -81,7 +81,7 @@ async function load() {
   if (loading) return; loading = true;
   try {
     const week = new Date(Date.now() - 7 * 864e5).toISOString();
-    const [contacts, calls, feed, followUps, tasks, inquiries, review, health, errors, items] = await Promise.all([
+    const [contacts, calls, feed, followUps, tasks, inquiries, review, health, errors, items, touches] = await Promise.all([
       all(() => sb.from('contacts').select('*').order('id')),
       all(() => sb.from('calls').select('id,external_key,contact_name,started_at,duration_sec,summary').order('started_at', { ascending: false }).order('id')),
       all(() => sb.from('feed_events').select('*').order('occurred_at', { ascending: false }).order('id')),
@@ -92,13 +92,14 @@ async function load() {
       sb.from('device_health').select('*').eq('external_key', 'phone').maybeSingle().then(r => { if (r.error) throw r.error; return r.data; }),
       all(() => sb.from('app_errors').select('*').eq('resolved', false).gte('last_at', week).order('last_at', { ascending: false }).order('id')),
       all(() => sb.from('items').select('*').eq('status', 'open').order('id')),
+      all(() => sb.from('crm_touches').select('*').order('occurred_at', { ascending: false }).order('id')),
     ]);
     const finished = !more.done ? [] : (await Promise.all(['follow_ups', 'tasks'].map(async table => { // the latest 100 of each, only once asked for
       const { data, error } = await sb.from(table).select('*').eq('status', 'done').order('done_at', { ascending: false, nullsFirst: false }).order('id').limit(100);
       if (error) throw error; return data.map(r => ({ table, r })); }))).flat();
     const hidden = hiddenNames(contacts), ok = (r, k) => !isHidden(hidden, r[k]);
     D = { contacts: contacts.filter(r => ok(r, 'name')), calls: calls.filter(r => ok(r, 'contact_name')), feed: feed.filter(r => ok(r, 'title')), followUps: followUps.filter(r => ok(r, 'contact_name')),
-      tasks: tasks.filter(r => ok(r, 'contact_name')), inquiries: inquiries.filter(r => ok(r, 'name')), items, finished: finished.filter(x => ok(x.r, 'contact_name')).sort((a, b) => new Date(b.r.done_at || 0) - new Date(a.r.done_at || 0)), review, health, errors, at: Date.now() };
+      tasks: tasks.filter(r => ok(r, 'contact_name')), inquiries: inquiries.filter(r => ok(r, 'name')), items, touches: touches.filter(r => ok(r, 'lead_name')), finished: finished.filter(x => ok(x.r, 'contact_name')).sort((a, b) => new Date(b.r.done_at || 0) - new Date(a.r.done_at || 0)), review, health, errors, at: Date.now() };
     D.files = buildFiles(D); D.find = finder(D.files, f => f.c); D.pipe = pipeline(D); D.todo = [...D.followUps.map(r => ({ table: 'follow_ups', r })), ...D.tasks.map(r => ({ table: 'tasks', r })), ...D.items.map(r => ({ table: 'items', r }))].sort(byDue);
     $('bad').hidden = true;
     render(true);
@@ -120,7 +121,7 @@ function render(background) {
   if (background && (busy() || $('askForm'))) return; // the chat has nothing to refresh, and may hold a half-typed question
   document.querySelectorAll('[data-view]').forEach(b => b.closest('nav') && (b.dataset.view === (view.name === 'client' ? 'clients' : view.name) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   const q = $('q').value.trim();
-  $('main').innerHTML = q ? searchView(q) : ({ clients: board, pipeline: pipe, client: file, alerts, todo, calls, health, ask })[view.name]();
+  $('main').innerHTML = q ? searchView(q) : ({ clients: board, pipeline: pipe, client: file, alerts, todo, calls, touches, health, ask })[view.name]();
   if (!q && view.name === 'ask') { openChat(); $('askQ').focus({ preventScroll: true }); }
 }
 const file1 = f => `#client/${encodeURIComponent(f.c.external_key || f.c.id)}`;
@@ -136,7 +137,14 @@ function todoRow({ table, r }, who) {
   return `<div class="td"><input type="checkbox" aria-label="Done: ${esc(r.title)}" data-act="done" data-t="${table}" data-id="${r.id}"><span>${esc(r.title)}${who ? `<br><small>${TODO[table]}${r.contact_name ? ', ' + who1(r.contact_name) : ''}</small>` : ''}</span>
     <span class="when ${b}">${b === 'over' ? 'Overdue ' : ''}${b === 'today' ? 'Today' : r.due_at ? day(r.due_at) : esc(r.due_text)}</span>
     <details><summary>Details</summary>${r.notes ? `<div class="pre mut">${esc(r.notes)}</div>` : ''}<small>${TODO[table]}${r.source === 'call' ? ' from a call' : ''}, added ${when(r.created_at)}</small>
-      ${call ? `<div class="from"><strong>Call ${when(call.started_at)}</strong>${callBody(call)}</div>` : ''}<div class="acts"><button class="sm sec" data-act="remove" data-t="${table}" data-id="${r.id}">Delete</button></div></details></div>`;
+      ${call ? `<div class="from"><strong>Call ${when(call.started_at)}</strong>${callBody(call)}</div>` : ''}<div class="acts"><button class="sm sec" data-edit="${table}:${r.id}">Edit</button><button class="sm sec" data-act="remove" data-t="${table}" data-id="${r.id}">Delete</button></div></details></div>`;
+}
+// Replaces the details of one to-do. The due day is the browser's local day, like the phone's.
+function editForm(t, r) {
+  const d = r.due_at && new Date(r.due_at), at = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '';
+  return `<form class="edit" data-t="${t}" data-id="${esc(r.id)}" data-due="${at}"><label>To-do<input name="title" value="${esc(r.title)}" required maxlength="500"></label>
+    <div class="two">${t === 'items' ? '' : `<label>Who<input name="who" value="${esc(r.contact_name)}" maxlength="200"></label>`}<label>Due<input name="due" type="date" value="${at}"></label></div>
+    <label>Notes<textarea name="notes" rows="3" maxlength="8000">${esc(r.notes)}</textarea></label><div class="acts"><button class="sm">Save</button><button class="sm sec" type="button" data-cancel="1">Cancel</button></div></form>`;
 }
 function clientCard(f) {
   const stale = f.group === 'active' && f.quiet !== null && f.quiet > 14;
@@ -225,6 +233,16 @@ function calls() {
   const n = more.calls || 50;
   return `<section class="panel"><h2>Calls</h2>${D.calls.slice(0, n).map(r => event({ type: 'call', at: r.started_at, r })).join('') || '<p class="empty">No calls yet.</p>'}${D.calls.length > n ? `<button class="sec" data-more="calls">Show 50 more</button>` : ''}</section>`;
 }
+// The phone's Sync > Touches list. Read only: the phone does the logging in DealerRock.
+const TOUCH = { logged: ['ok', 'Logged in DealerRock'], failed: ['bad', "Couldn't log"], skipped: ['', 'Skipped'], queued: ['warn', 'Waiting to log'] };
+function touches() {
+  const n = more.touches || 50, off = D.health?.checks?.auto_touch === false, bad = D.touches.filter(r => r.status === 'failed').length;
+  return `<section class="panel"><div class="colh"><h2>DealerRock touches</h2><span class="mut">${D.touches.length}</span><span>${bad ? `${bad} not logged` : ''}</span></div>
+    <p class="mut">Your calls and texts with your own DealerRock leads. The phone logs one of each per lead per day and checks every 10 minutes.</p>
+    ${off ? '<p class="quiet">Auto-logging is turned off. Turn it on in the Murry app under Leads, Sync, Touches.</p>' : ''}
+    ${D.touches.slice(0, n).map(r => { const [c, t] = TOUCH[r.status] || ['', r.status]; return `<div class="ev"><div class="k"><strong>${r.kind === 'call' ? 'Call' : 'Text'}</strong>${day(r.occurred_at)}</div><div><strong>${who1(r.lead_name)}</strong> <span class="pill ${c}">${esc(t)}</span>
+      <div class="pre">${esc(r.note)}</div><small>${when(r.occurred_at)}${r.contacted ? ', contacted' : r.attempted ? ', attempted' : ''}${r.error && r.status !== 'logged' ? `. ${r.status === 'queued' ? 'Will retry: ' : ''}${esc(r.error)}` : ''}</small></div></div>`; }).join('') || '<p class="empty">No touches yet. The next call or text with one of your DealerRock leads shows up here after the phone syncs.</p>'}${D.touches.length > n ? '<button class="sec" data-more="touches">Show 50 more</button>' : ''}</section>`;
+}
 function searchView(q) {
   const fs = D.files.filter(f => matches(q, f.c.name, boat(f), f.c.phones, f.c.phone, f.c.emails, f.c.email, f.c.notes)).sort(boardOrder);
   const evs = [...D.calls.filter(r => matches(q, r.contact_name, r.summary) || (callHits.q === q && callHits.ids.has(r.id))).map(r => ({ type: 'call', at: r.started_at, r })),
@@ -264,7 +282,7 @@ document.addEventListener('toggle', async e => {
 // ---------- moving around ----------
 function route() {
   const [name, id] = location.hash.slice(1).split('/');
-  view = ['clients', 'pipeline', 'client', 'alerts', 'todo', 'calls', 'health', 'ask'].includes(name) ? { name, id: decodeURIComponent(id || '') } : { name: 'clients' };
+  view = ['clients', 'pipeline', 'client', 'alerts', 'todo', 'calls', 'touches', 'health', 'ask'].includes(name) ? { name, id: decodeURIComponent(id || '') } : { name: 'clients' };
   const s = history.state || {}; // the search and scroll position this screen was left with
   kind = 'all'; $('q').value = s.q || ''; s.q ? search() : render(); window.scrollTo(0, s.y || 0);
 }
@@ -379,7 +397,7 @@ const ACTS = {
 document.addEventListener('click', async e => {
   const a = e.target.closest('a.who');
   if (a) { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); return go(a.hash); }
-  const b = e.target.closest('[data-act],[data-go],[data-back],[data-more],[data-kind],[data-tier],[data-only],[data-task],[data-cut],[data-ask],[data-view]'); if (!b) return;
+  const b = e.target.closest('[data-act],[data-go],[data-back],[data-more],[data-kind],[data-tier],[data-only],[data-task],[data-cut],[data-ask],[data-edit],[data-cancel],[data-view]'); if (!b) return;
   const d = b.dataset;
   if (d.back) return history.back();
   if (d.go) return go(d.go);
@@ -388,10 +406,12 @@ document.addEventListener('click', async e => {
   if (d.only !== undefined) { only = d.only; more.handled = 0; render(); $('main').querySelector(`[data-only="${CSS.escape(only)}"]`)?.focus(); return; }
   if (d.task) return makeTodo(D.feed.find(r => String(r.id) === d.task), b);
   if (d.ask) { go('#ask'); return sendAsk(d.ask); }
+  if (d.edit) { const [t, id] = d.edit.split(':'), x = D.todo.find(y => y.table === t && String(y.r.id) === id); if (x) { const box = b.closest('details'); box.innerHTML = '<summary>Details</summary>' + editForm(t, x.r); box.querySelector('[name=title]').focus(); } return; }
+  if (d.cancel) return render();
   if (d.cut) return cut(D.contacts.find(c => String(c.id) === d.cut), b);
   if (d.kind) { kind = d.kind; return render(); }
   if (d.more === 'done') { more.done = true; b.disabled = true; return refresh(); }
-  if (d.more) { more[d.more] = d.more === 'handled' ? (more.handled || 0) + 25 : d.more === 'calls' ? (more.calls || 50) + 50 : d.more === 'pipe' ? (more.pipe || 25) + 25 : true; return render(); }
+  if (d.more) { more[d.more] = d.more === 'handled' ? (more.handled || 0) + 25 : d.more === 'calls' || d.more === 'touches' ? (more[d.more] || 50) + 50 : d.more === 'pipe' ? (more.pipe || 25) + 25 : true; return render(); }
   const [patch, text, back] = ACTS[d.act](d.t, d.t === 'feed_events' ? D.feed.find(r => String(r.id) === d.id) : D.finished.find(x => x.table === d.t && String(x.r.id) === d.id)?.r);
   b.disabled = true;
   if (!await save(d.t, d.id, patch)) { b.disabled = false; if (b.type === 'checkbox') b.checked = false; return; }
@@ -421,6 +441,20 @@ document.addEventListener('submit', async e => {
   const c = D.contacts.find(x => String(x.id) === e.target.dataset.id), v = new FormData(e.target).get('boat').trim(), old = { boats: c.boats || [], boat_interest: c.boat_interest ?? null };
   if (!await save('contacts', c.id, { boats: v ? [v] : [], boat_interest: v || null })) return;
   toast(v ? 'Boat saved' : 'Boat cleared', async () => { if (await save('contacts', c.id, old)) refresh(); }); refresh();
+});
+document.addEventListener('submit', async e => {
+  if (!e.target.matches('form.edit')) return; e.preventDefault();
+  const { t, id, due } = e.target.dataset, r = D.todo.find(x => x.table === t && String(x.r.id) === id)?.r; if (!r) return toast('Not saved: that to-do is gone');
+  const v = Object.fromEntries(new FormData(e.target)), patch = { title: v.title.trim(), notes: v.notes.trim() }; if (!patch.title) return;
+  if (t !== 'items') patch.contact_name = v.who.trim();
+  if (v.due !== due) { // an untouched date keeps its own time and wording, such as "after the survey"
+    const d = v.due ? new Date(v.due + 'T08:00') : null; patch.due_at = d ? d.toISOString() : null;
+    if (t !== 'items') patch.due_text = d ? d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '') : '';
+  }
+  const old = Object.fromEntries(Object.keys(patch).map(k => [k, r[k] ?? null])), btn = e.target.querySelector('button'); btn.disabled = true;
+  if (!await save(t, id, { ...patch, ...stamp(t) })) { btn.disabled = false; return; }
+  e.target.closest('details').open = false;
+  toast(t === 'items' ? 'Saved' : 'Saved. It reaches your phone at its next sync.', async () => { if (await save(t, id, { ...old, ...stamp(t) })) refresh(); }); refresh();
 });
 document.addEventListener('change', async e => {
   const s = e.target.closest('[data-contact]'); if (!s) return;
